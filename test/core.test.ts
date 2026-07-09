@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import { inject } from "yieldless/di";
-import { err, match, ok, safeTry, safeTrySync, unwrap } from "yieldless/error";
+import {
+  err,
+  match,
+  ok,
+  safeTry,
+  safeTrySync,
+  unwrap,
+  unwrapOr,
+  unwrapOrElse,
+} from "yieldless/error";
 import { acquireResource } from "yieldless/resource";
 
 describe("yieldless/error", () => {
@@ -24,6 +33,27 @@ describe("yieldless/error", () => {
   it("unwrap returns successful values and rethrows failures", () => {
     expect(unwrap([null, 42])).toBe(42);
     expect(() => unwrap([new Error("broken"), null])).toThrow("broken");
+  });
+
+  it("accepts a lazy operation and captures synchronous throws", async () => {
+    await expect(safeTry(async () => "lazy")).resolves.toEqual([null, "lazy"]);
+    await expect(
+      safeTry<string>(() => {
+        throw new Error("sync explosion");
+      }),
+    ).resolves.toEqual([expect.any(Error), null]);
+  });
+
+  it("unwrapOr falls back on failure and keeps successes", () => {
+    expect(unwrapOr([null, 42], 0)).toBe(42);
+    expect(unwrapOr([new Error("broken"), null], 0)).toBe(0);
+  });
+
+  it("unwrapOrElse computes the fallback from the error", () => {
+    expect(unwrapOrElse([null, "value"], () => "fallback")).toBe("value");
+    expect(
+      unwrapOrElse([new Error("broken"), null], (error) => error.message),
+    ).toBe("broken");
   });
 
   it("ok and err make tuple construction explicit", () => {

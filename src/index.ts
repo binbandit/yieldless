@@ -38,7 +38,16 @@ export type { Injectable } from "yieldless/di";
 export { inject } from "yieldless/di";
 
 export type { MatchBranches, SafeResult } from "yieldless/error";
-export { err, match, ok, safeTry, safeTrySync, unwrap } from "yieldless/error";
+export {
+  err,
+  match,
+  ok,
+  safeTry,
+  safeTrySync,
+  unwrap,
+  unwrapOr,
+  unwrapOrElse,
+} from "yieldless/error";
 
 export type {
   EnvAsyncSchema,

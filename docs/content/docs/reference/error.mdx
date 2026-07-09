@@ -11,9 +11,12 @@ description: Tuple-based error handling primitives.
 - `ok(value): SafeResult<T, never>`
 - `err(error): SafeResult<never, E>`
 - `safeTry(promise): Promise<SafeResult<T>>`
+- `safeTry(fn): Promise<SafeResult<T>>` — lazy form; synchronous throws while creating the promise are captured too
 - `safeTrySync(fn): SafeResult<T>`
 - `match(result, { ok, err }): Return`
 - `unwrap(result): T`
+- `unwrapOr(result, fallback): T`
+- `unwrapOrElse(result, (error) => fallback): T`
 
 ## Typical use
 
