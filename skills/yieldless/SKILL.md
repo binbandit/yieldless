@@ -34,6 +34,8 @@ const value = unwrap(result); // rethrows if error
 return parseErr ? err(parseErr) : ok(data);
 ```
 
+`safeTry` also accepts a lazy function (`safeTry(() => client.load())`) so synchronous throws during promise creation are captured. Use `unwrapOr(result, fallback)` and `unwrapOrElse(result, (error) => fallback)` for defaults instead of rethrowing.
+
 ### yieldless/result
 
 Small tuple combinators. Use them when a tuple flow has multiple transformation steps but does not need a framework-owned runtime or pipe DSL.
@@ -51,7 +53,7 @@ const result = await andThenAsync(
 );
 ```
 
-Prefer direct `if (error) return [error, null]` branches for simple flows. Reach for `mapOk`, `mapErr`, `andThen`, `tapOk`, `tapErr`, and `fromNullable` when they make a pipeline easier to scan.
+Prefer direct `if (error) return [error, null]` branches for simple flows. Reach for `mapOk`, `mapErr`, `andThen`, `tapOk`, `tapErr`, and `fromNullable` when they make a pipeline easier to scan. Use `combine([...results])` or `combineProps({ ...results })` to collapse several already-computed tuples into one (first error wins).
 
 ### yieldless/task
 
@@ -84,6 +86,8 @@ import { acquireResource } from "yieldless/resource";
 }
 ```
 
+When `await using` is unavailable or the lifetime matches one callback, use `withResource(acquire, release, use)`; the release still runs on every path.
+
 ### yieldless/di
 
 Dependency injection as a higher-order function. Binds dependencies, returns a function that only takes the remaining args.
@@ -94,6 +98,8 @@ import { inject } from "yieldless/di";
 const run = inject(handler, { logger: console });
 run("world"); // deps already bound
 ```
+
+Use `once(factory)` for lazy shared singletons (database clients, config). Concurrent async callers share one in-flight promise; failed initialization is retried on the next call.
 
 ### yieldless/env
 
@@ -139,7 +145,7 @@ const response = await withTimeout(
 );
 ```
 
-Use `withTimeout` for one call and `createTimeoutSignal` when several operations need to share the same budget.
+Use `withTimeout` for one call and `createTimeoutSignal` when several operations need to share the same budget. `withTimeoutSafe` is the tuple form. `anySignal([a, b])` merges several cancellation sources into one disposable derived signal. `isAbortError(error)` distinguishes cooperative cancellation from real failures in error branches.
 
 ### yieldless/timer
 
@@ -219,7 +225,7 @@ const [error, thumbnails] = await mapLimit(
 );
 ```
 
-Use `mapLimit` when processing a list of files, API calls, or subprocess jobs where unbounded parallelism would make the user's machine or service worse.
+Use `mapLimit` when processing a list of files, API calls, or subprocess jobs where unbounded parallelism would make the user's machine or service worse. Use `allSettled(tasks)` when partial success matters: every task runs to completion and returns its own tuple instead of failing fast.
 
 ### yieldless/iterable
 
@@ -250,6 +256,22 @@ const loadRepository = singleFlight(
 ```
 
 Results are not cached after settlement. Use `clear` or `clearAll` to abort in-flight entries.
+
+### yieldless/limiter
+
+Semaphores, keyed mutexes, and rate limiters for shared async boundaries.
+
+```ts
+import { createKeyedMutex, createSemaphore, withPermit } from "yieldless/limiter";
+
+const slots = createSemaphore(4);
+const [error, value] = await withPermit(slots, (signal) => doWork(signal), { signal });
+
+const accounts = createKeyedMutex<string>();
+await accounts.withLock(accountId, (signal) => applyTransfer(accountId, signal));
+```
+
+Use a semaphore for concurrent capacity, `createRateLimiter` for time-window budgets, and a keyed mutex to serialize operations on the same entity while different keys run in parallel. Use `singleFlight` instead when duplicate callers should share one result.
 
 ### yieldless/schema
 

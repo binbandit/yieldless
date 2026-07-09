@@ -9,18 +9,18 @@ The source tree follows a flat module-per-capability layout. Each file owns one 
 | Module | Responsibility |
 |--------|----------------|
 | `error.ts` | Defines `SafeResult` plus tuple capture and unwrap helpers. |
-| `result.ts` | Provides small tuple combinators for mapping, chaining, tapping, nullable conversion, and promise boundaries. |
+| `result.ts` | Provides small tuple combinators for mapping, chaining, tapping, nullable conversion, combining result lists/objects, and promise boundaries. |
 | `task.ts` | Implements structured concurrency with sibling cancellation and upstream abort inheritance. |
-| `resource.ts` | Wraps acquire/release pairs in an `AsyncDisposable` compatible object. |
-| `di.ts` | Binds plain dependency objects onto functions without a container. |
+| `resource.ts` | Wraps acquire/release pairs in an `AsyncDisposable` compatible object and a functional `withResource` scope. |
+| `di.ts` | Binds plain dependency objects onto functions without a container and provides `once` lazy singletons. |
 | `env.ts` | Reads required/optional environment variables and adapts schema-backed config parsing into tuples. |
 | `retry.ts` | Runs tuple operations with exponential backoff and abort-aware timers. |
-| `signal.ts` | Builds disposable deadline signals and timeout wrappers for abort-aware work. |
+| `signal.ts` | Builds disposable deadline signals, merged parent signals, cancellation guards, and timeout wrappers for abort-aware work. |
 | `timer.ts` | Provides abort-aware sleep, tuple sleep, and fixed-interval polling. |
 | `event.ts` | Waits for one EventTarget/EventEmitter event with abort-aware listener cleanup. |
 | `fetch.ts` | Wraps native fetch with tuple errors, timeouts, status checks, and JSON parsing. |
 | `context.ts` | Wraps `AsyncLocalStorage` and trace-span lifecycles. |
-| `all.ts` | Provides tuple-native `all()`, `race()`, and bounded `mapLimit()` combinators with shared cancellation. |
+| `all.ts` | Provides tuple-native `all()`, `allSettled()`, `race()`, and bounded `mapLimit()` combinators with shared cancellation. |
 | `cache.ts` | Implements TTL/LRU tuple caches with in-flight load sharing and abortable refresh/delete. |
 | `batcher.ts` | Coalesces nearby keyed loads into tuple-returning batch operations. |
 | `breaker.ts` | Wraps tuple operations with a small circuit breaker for flaky dependencies. |
@@ -29,7 +29,7 @@ The source tree follows a flat module-per-capability layout. Each file owns one 
 | `pubsub.ts` | Provides in-process broadcast subscriptions with optional replay and clean close behavior. |
 | `singleflight.ts` | Deduplicates concurrent tuple work by key and exposes abortable in-flight entry clearing. |
 | `schedule.ts` | Defines reusable delay/stop policies for retries, polling, and repeated tuple work. |
-| `limiter.ts` | Provides semaphores, permit-wrapped tuple work, and simple rate limiting. |
+| `limiter.ts` | Provides semaphores, permit-wrapped tuple work, per-key mutexes, and simple rate limiting. |
 | `schema.ts` | Adapts `parse` and `safeParse` style validators into tuple results. |
 | `router.ts` | Converts tuple handlers into Hono-style JSON responses and HTTP errors. |
 | `ipc.ts` | Preserves tuple success and error payloads across Electron IPC boundaries. |

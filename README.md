@@ -61,12 +61,17 @@ TypeScript `5.5+` is the target baseline. The package is compiled with `isolated
 
 ### `yieldless/error`
 
-`safeTry` and `safeTrySync` turn thrown values into `[error, value]` tuples. `ok`, `err`, and `match` make those tuples easier to return and fold at app boundaries.
+`safeTry` and `safeTrySync` turn thrown values into `[error, value]` tuples. `ok`, `err`, and `match` make those tuples easier to return and fold at app boundaries. `unwrapOr` and `unwrapOrElse` collapse failures into defaults.
 
 ```ts
-import { err, match, ok, safeTry, safeTrySync, unwrap } from "yieldless/error";
+import { err, match, ok, safeTry, safeTrySync, unwrap, unwrapOr } from "yieldless/error";
 
 const [readError, body] = await safeTry(fetch("https://example.com"));
+
+// The lazy form also captures synchronous throws while creating the promise.
+const [lazyError, data] = await safeTry(() => client.query(sql));
+
+const port = unwrapOr(readEnvPort(), 3000);
 
 if (readError) {
   console.error(readError);
@@ -100,6 +105,17 @@ const result = await andThenAsync(
 ```
 
 Use these helpers when they remove noise. A direct `if (error) return [error, null]` is still the right shape for simple branches.
+
+`combine` and `combineProps` collapse several already-computed tuples into one (first error wins):
+
+```ts
+import { combineProps } from "yieldless/result";
+
+const [error, config] = combineProps({
+  databaseUrl: readEnv(process.env, "DATABASE_URL"),
+  port: readEnv(process.env, "PORT"),
+});
+```
 
 ### `yieldless/task`
 
@@ -139,7 +155,13 @@ import { acquireResource } from "yieldless/resource";
 }
 ```
 
-The release function runs once when the scope exits.
+The release function runs once when the scope exits. When the runtime or TypeScript configuration does not support `await using`, `withResource(acquire, release, use)` gives you the same guarantee as a plain function:
+
+```ts
+import { withResource } from "yieldless/resource";
+
+const rows = await withResource(connect, disconnect, (db) => db.query("select 1"));
+```
 
 ### `yieldless/di`
 
@@ -160,6 +182,16 @@ const run = inject(handler, {
 });
 
 run("world");
+```
+
+`once` turns a factory into a lazy shared singleton. Concurrent callers of an async factory share one in-flight promise, and failed initialization is retried on the next call instead of being cached:
+
+```ts
+import { once } from "yieldless/di";
+
+const getDb = once(() => connect(process.env.DATABASE_URL));
+
+const db = await getDb();
 ```
 
 ### `yieldless/env`
@@ -236,7 +268,21 @@ const [error, response] = await safeTry(
 );
 ```
 
-If you need the lower-level signal for a longer scope, `createTimeoutSignal()` gives you a disposable derived signal that inherits parent cancellation too.
+If you need the lower-level signal for a longer scope, `createTimeoutSignal()` gives you a disposable derived signal that inherits parent cancellation too. `withTimeoutSafe()` is the tuple form of `withTimeout()`.
+
+`anySignal` merges several cancellation sources into one derived signal, and `isAbortError` keeps cooperative cancellation out of error logs:
+
+```ts
+import { anySignal, isAbortError } from "yieldless/signal";
+
+using linked = anySignal([request.signal, shutdown.signal]);
+
+const [error, data] = await loadData(linked.signal);
+
+if (error !== null && !isAbortError(error)) {
+  logger.error("load failed", error);
+}
+```
 
 ### `yieldless/timer`
 
@@ -327,6 +373,17 @@ const [error, thumbnails] = await mapLimit(
 If one task returns `[error, null]`, the shared signal is aborted before the utility returns.
 `mapLimit()` preserves input order while keeping only the configured number of items in flight, which is useful for API calls, file processing, and subprocess work that should not stampede a machine or service.
 
+When partial success matters — batch notifications, multi-target writes, health checks — `allSettled` runs every task to completion and returns one tuple per task instead of failing fast:
+
+```ts
+import { allSettled } from "yieldless/all";
+
+const [emailResult, smsResult] = await allSettled([
+  (signal) => sendEmail(user, signal),
+  (signal) => sendSms(user, signal),
+] as const);
+```
+
 ### `yieldless/iterable`
 
 `collect`, `forEach`, and `mapAsyncLimit` bring the same tuple/cancellation style to sync and async iterables.
@@ -382,6 +439,7 @@ for await (const event of subscription) {
 ```
 
 Use pub/sub for in-process notifications. If events must survive restarts, use a durable broker at the edge and keep Yieldless for local flow control.
+When `subscriberCapacity` is set, a slow subscriber's queue behaves as a sliding window: the oldest buffered value is dropped instead of blocking the publisher or growing without bound.
 
 ### `yieldless/limiter`
 
@@ -404,6 +462,21 @@ const [error, user] = await withPermit(
 
 Prefer a semaphore for concurrent capacity and a rate limiter for time-window budgets. They solve different pressure problems and compose cleanly.
 
+`createKeyedMutex` serializes work on the same key while different keys run in parallel. Locks are created on demand and removed when idle:
+
+```ts
+import { createKeyedMutex } from "yieldless/limiter";
+
+const accounts = createKeyedMutex<string>();
+
+await accounts.withLock(accountId, async (_signal) => {
+  const balance = await readBalance(accountId);
+  await writeBalance(accountId, balance + amount);
+});
+```
+
+Use a keyed mutex when duplicate operations must run one after another, and `singleFlight()` when they should share one result instead.
+
 ### `yieldless/cache`
 
 `createCache` is a small TTL/LRU read-through cache. It shares duplicate in-flight loads, stores only successful tuple results, and lets abort signals cancel the underlying loader.
@@ -422,6 +495,7 @@ const [error, user] = await users.get(userId, { signal });
 ```
 
 Cache stable reads, not commands. Failed loads are returned to callers but are not cached, so transient outages do not poison the next request.
+When several callers share one in-flight load, a caller that aborts gets its abort tuple immediately while the load keeps running for everyone else; the load itself is only canceled when the last waiter aborts.
 
 ### `yieldless/batcher`
 
@@ -462,6 +536,7 @@ if (error instanceof CircuitOpenError) {
 ```
 
 Breakers are for protecting dependencies and callers during outages. They should sit near the boundary they protect, not around ordinary domain functions.
+While half-open, at most `successThreshold` probe calls run concurrently so the recovering dependency is not stampeded, and each call receives an `AbortSignal` linked to the optional creation-time `signal` option.
 
 ### `yieldless/singleflight`
 
