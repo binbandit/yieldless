@@ -1607,9 +1607,12 @@ Exports [#exports]
 * `ok(value): SafeResult<T, never>`
 * `err(error): SafeResult<never, E>`
 * `safeTry(promise): Promise<SafeResult<T>>`
+* `safeTry(fn): Promise<SafeResult<T>>` — lazy form; synchronous throws while creating the promise are captured too
 * `safeTrySync(fn): SafeResult<T>`
 * `match(result, { ok, err }): Return`
 * `unwrap(result): T`
+* `unwrapOr(result, fallback): T`
+* `unwrapOrElse(result, (error) => fallback): T`
 
 Typical use [#typical-use]
 
@@ -1713,6 +1716,8 @@ Exports [#exports]
 * `tapOkAsync(result, effect): Promise<SafeResult<T, E>>`
 * `tapErr(result, effect): SafeResult<T, E>`
 * `tapErrAsync(result, effect): Promise<SafeResult<T, E>>`
+* `combine(results): SafeResult<[..values], E>` — first error wins, heterogeneous tuple types are preserved with `as const`
+* `combineProps(shape): SafeResult<{ ..values }, E>` — object form; keys survive into the success value
 * `toPromise(result): Promise<T>`
 
 Example [#example]
@@ -1777,6 +1782,15 @@ Use `tapErr()` for logging or telemetry that should not change the result.
 ```ts
 return tapErr(result, (error) => {
   logger.warn({ error }, "load user failed");
+});
+```
+
+Use `combineProps()` to assemble a value from several independent tuple reads.
+
+```ts
+const [error, config] = combineProps({
+  databaseUrl: readEnv(process.env, "DATABASE_URL"),
+  port: mapOk(readEnv(process.env, "PORT"), Number),
 });
 ```
 
@@ -1907,6 +1921,7 @@ Exports [#exports]
 * `type ResourceRelease<T> = (resource: T) => PromiseLike<void> | void`
 * `interface AsyncResource<T> extends AsyncDisposable { readonly value: T }`
 * `acquireResource(acquire, release): Promise<AsyncResource<T>>`
+* `withResource(acquire, release, use): Promise<Return>` — functional scope; works without `await using` support
 
 Example [#example]
 
@@ -1917,6 +1932,18 @@ import { acquireResource } from "yieldless/resource";
   await using db = await acquireResource(connect, disconnect);
   await db.value.query("select 1");
 }
+```
+
+When the runtime or TypeScript configuration does not support explicit resource management, or the resource's lifetime matches one callback, use `withResource()`:
+
+```ts
+import { withResource } from "yieldless/resource";
+
+const rows = await withResource(
+  connect,
+  disconnect,
+  (db) => db.query("select 1"),
+);
 ```
 
 Where it fits [#where-it-fits]
@@ -1959,7 +1986,7 @@ await disconnect(client);
 return result;
 ```
 
-Use `await using` when the TypeScript target and runtime support it. Otherwise keep `try` / `finally` explicit.
+Use `await using` when the TypeScript target and runtime support it. Otherwise use `withResource()` so release still runs on every path.
 
 
 # yieldless/di
@@ -1972,6 +1999,7 @@ Exports [#exports]
 
 * `type Injectable<Deps, Args extends unknown[], Return> = (deps: Deps, ...args: Args) => Return`
 * `inject(core, deps): (...args) => Return`
+* `once(factory): Once<T>` — lazy singleton; the factory runs at most once and every caller shares the result
 
 Example [#example]
 
@@ -1994,6 +2022,21 @@ const handler = inject(createHandler, {
   audit,
 });
 ```
+
+Lazy singletons [#lazy-singletons]
+
+`once()` defers expensive setup until first use and shares the result with every caller. Concurrent callers of an async factory share the same in-flight promise, and failed initialization is not cached, so the next call retries.
+
+```ts
+import { once } from "yieldless/di";
+
+const getDb = once(() => connect(process.env.DATABASE_URL));
+
+// Everywhere else:
+const db = await getDb();
+```
+
+`getDb.reset()` discards the cached value; `getDb.called` reports whether a value is currently cached.
 
 Why this stays readable [#why-this-stays-readable]
 
@@ -2345,6 +2388,9 @@ Exports [#exports]
 
 * `createTimeoutSignal(timeoutMs, options?): TimeoutSignal`
 * `withTimeout(operation, options): Promise<T>`
+* `withTimeoutSafe(operation, options): Promise<SafeResult<T, E | TimeoutError>>`
+* `anySignal(signals): LinkedSignal` — derive one signal from several parents; `undefined` entries are skipped
+* `isAbortError(value): boolean` — recognizes cancellation reasons (`name === "AbortError"`)
 * `class TimeoutError extends Error`
 
 Options [#options]
@@ -2393,12 +2439,29 @@ try {
 }
 ```
 
+Combining cancellation sources [#combining-cancellation-sources]
+
+Use `anySignal()` when an operation must respect several cancellation sources at once, and `isAbortError()` to keep cancellation out of error logs.
+
+```ts
+import { anySignal, isAbortError } from "yieldless/signal";
+
+using linked = anySignal([request.signal, shutdown.signal]);
+
+const [error, data] = await loadData(linked.signal);
+
+if (error !== null && !isAbortError(error)) {
+  logger.error("load failed", error);
+}
+```
+
 Operational rules [#operational-rules]
 
 * The parent signal wins if it aborts first.
 * Timeout failures use `TimeoutError` by default.
-* Disposing the derived signal clears its timer and parent listener.
-* `timeoutMs` must be zero or greater.
+* `withTimeoutSafe()` returns the same failures as `withTimeout()` in tuple form.
+* Disposing the derived signal clears its timer and parent listeners; `anySignal` results should be disposed the same way (or declared with `using`).
+* `timeoutMs` must be a finite number, zero or greater.
 
 Good fits [#good-fits]
 
@@ -2829,13 +2892,14 @@ Stable dependencies are clearer as function parameters or `yieldless/di` inputs.
 
 
 
-`yieldless/all` gives you helpers for tuple-returning parallel work: `all(tasks)` waits for every task or aborts siblings on the first error, `race(tasks)` resolves with the first settled result and aborts the rest, and `mapLimit(items, mapper, options)` processes a collection with bounded concurrency.
+`yieldless/all` gives you helpers for tuple-returning parallel work: `all(tasks)` waits for every task or aborts siblings on the first error, `allSettled(tasks)` runs every task to completion and reports each tuple, `race(tasks)` resolves with the first settled result and aborts the rest, and `mapLimit(items, mapper, options)` processes a collection with bounded concurrency.
 
 Exports [#exports]
 
 * `type SafeTask<T, E = Error> = (signal: AbortSignal) => PromiseLike<SafeResult<T, E>> | SafeResult<T, E>`
 * `type MapLimitMapper<Item, Value, E = Error> = (item: Item, index: number, signal: AbortSignal) => PromiseLike<SafeResult<Value, E>> | SafeResult<Value, E>`
 * `all(tasks, options): Promise<SafeResult<AllValues<Tasks>, ParallelError<Tasks>>>`
+* `allSettled(tasks, options): Promise<AllSettledResults<Tasks>>` — one tuple per task, no fail-fast
 * `mapLimit(items, mapper, { concurrency, signal }): Promise<SafeResult<Value[], E>>`
 * `race(tasks, options): Promise<SafeResult<Value, Error>>`
 
@@ -2872,6 +2936,7 @@ Behavior notes [#behavior-notes]
 * `mapLimit()` preserves input order and throws a `RangeError` when `concurrency` is less than `1` or not an integer.
 * `race([])` throws a `RangeError`.
 * If any task or mapped item returns `[error, null]`, siblings are aborted before the final tuple is returned.
+* `allSettled()` never fails fast: every task runs to completion and reports its own tuple. The parent `signal` option still cancels all tasks.
 * `race()` aborts losing tasks immediately, then waits for them to settle before it returns.
 * Thrown task and mapper failures are normalized into tuple failures internally.
 
@@ -3073,7 +3138,7 @@ Exports [#exports]
 
 * `createQueue<T, E = Error>({ capacity }): AsyncQueue<T, E>`
 * `class QueueClosedError extends Error`
-* `type AsyncQueue<T, E> = { offer, take, close, drain, clear, size, capacity, closed, pendingOffers, pendingTakes } & AsyncIterable<T>`
+* `type AsyncQueue<T, E> = { offer, take, tryTake, close, drain, clear, size, capacity, closed, pendingOffers, pendingTakes } & AsyncIterable<T>`
 * `type QueueOperationOptions = { signal?: AbortSignal }`
 
 Example [#example]
@@ -3099,6 +3164,7 @@ Behavior notes [#behavior-notes]
 * A full bounded queue makes `offer()` wait until a consumer takes a value.
 * A waiting `take()` receives the next offered value immediately.
 * `offer()` and `take()` return tuple results instead of throwing on abort or close.
+* `tryTake()` takes without waiting: it returns a value tuple, `null` when the queue is empty and open, or the close reason tuple once the queue is closed and drained.
 * `close(reason)` resolves pending and future operations with `[reason, null]`.
 * Async iteration ends when the queue closes.
 * `drain()` removes buffered values and then gives pending offers a chance to enter the queue.
@@ -3177,7 +3243,7 @@ Behavior notes [#behavior-notes]
 * `subscribe()` returns an async iterable subscription.
 * `subscription.close()` removes that subscriber and closes its internal queue.
 * `close(reason)` closes all subscribers and prevents future publishes.
-* Each subscriber has its own queue. `subscriberCapacity` can bound per-subscriber buffering.
+* Each subscriber has its own queue. `subscriberCapacity` bounds per-subscriber buffering as a sliding window: when a slow subscriber's queue is full, its oldest buffered value is dropped so the publisher never waits and memory stays bounded.
 
 Good [#good]
 
@@ -3224,9 +3290,12 @@ Exports [#exports]
 
 * `createSemaphore(capacity): Semaphore`
 * `withPermit(semaphore, operation, options): Promise<SafeResult<T, E>>`
+* `createKeyedMutex<Key>(): KeyedMutex<Key>`
+* `withLock(mutex, key, operation, options): Promise<SafeResult<T, E>>`
 * `createRateLimiter({ limit, intervalMs }): RateLimiter`
 * `type Semaphore = { acquire, tryAcquire, withPermit, available, capacity, pending }`
 * `type SemaphorePermit = { release, [Symbol.dispose] }`
+* `type KeyedMutex<Key> = { withLock, isLocked, size }`
 * `type RateLimiter = { take, takeSafe, clear, pending }`
 
 Example [#example]
@@ -3242,6 +3311,19 @@ const [error, result] = await withPermit(
   (signal) => safeTry(runGitCommand(repoPath, ["status"], { signal })),
   { signal },
 );
+```
+
+Serialize work per key while different keys run in parallel:
+
+```ts
+import { createKeyedMutex } from "yieldless/limiter";
+
+const accounts = createKeyedMutex<string>();
+
+await accounts.withLock(accountId, async (_signal) => {
+  const balance = await readBalance(accountId);
+  await writeBalance(accountId, balance + amount);
+});
 ```
 
 Pace API calls:
@@ -3265,6 +3347,8 @@ Behavior notes [#behavior-notes]
 * `tryAcquire()` returns `null` instead of waiting.
 * `withPermit()` always releases the permit in a `finally` block.
 * The exported `withPermit()` helper expects tuple-returning work and normalizes acquisition or thrown failures into tuple errors.
+* `createKeyedMutex()` creates one single-permit semaphore per key on demand and removes it when the key has no active or waiting work, so long-lived processes do not accumulate lock objects.
+* Use `singleFlight()` instead of a keyed mutex when duplicate callers should share one result rather than run one after another.
 * `createRateLimiter()` schedules calls into fixed-size windows.
 * `rateLimiter.clear(reason)` rejects pending waiters.
 
@@ -3342,6 +3426,7 @@ Behavior notes [#behavior-notes]
 
 * Only successful `[null, value]` results are cached.
 * Concurrent `get()` calls for the same key share the same load.
+* A caller whose `signal` aborts gets an abort tuple immediately, but the shared load keeps running for the remaining waiters. The load is only aborted when every waiter has aborted.
 * `refresh()` skips the stored value and starts or joins the in-flight load.
 * `delete(key)` removes cached and in-flight work for the key, aborting an in-flight load.
 * `clear()` removes all cached entries and aborts all in-flight loads.
@@ -3469,7 +3554,7 @@ Exports [#exports]
 * `createCircuitBreaker(operation, options): CircuitBreaker`
 * `class CircuitOpenError extends Error`
 * `type CircuitBreakerState = "closed" | "half-open" | "open"`
-* `type CircuitBreakerOptions = { failureThreshold, cooldownMs, successThreshold, shouldTrip, onStateChange }`
+* `type CircuitBreakerOptions = { failureThreshold, cooldownMs, successThreshold, shouldTrip, signal, onStateChange }`
 * `type CircuitBreaker = callable & { state, failureCount, reset }`
 
 Example [#example]
@@ -3495,8 +3580,10 @@ Behavior notes [#behavior-notes]
 * The breaker opens after `failureThreshold` tripping failures.
 * While open, calls return `[new CircuitOpenError(), null]`.
 * After `cooldownMs`, the next call moves the breaker to `half-open`.
+* While half-open, at most `successThreshold` probe calls run concurrently; extra callers keep receiving `CircuitOpenError` so the recovering dependency is not stampeded.
 * A half-open success closes the breaker once `successThreshold` is reached.
 * A half-open failure opens it again.
+* Each call receives an `AbortSignal` linked to the optional creation-time `signal` option, so shutting down a scope aborts in-flight calls.
 * `shouldTrip(error)` lets you ignore expected failures such as validation errors.
 * `reset()` closes the breaker and clears counts.
 

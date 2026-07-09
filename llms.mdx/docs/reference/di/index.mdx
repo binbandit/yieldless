@@ -8,6 +8,7 @@ Exports [#exports]
 
 * `type Injectable<Deps, Args extends unknown[], Return> = (deps: Deps, ...args: Args) => Return`
 * `inject(core, deps): (...args) => Return`
+* `once(factory): Once<T>` — lazy singleton; the factory runs at most once and every caller shares the result
 
 Example [#example]
 
@@ -30,6 +31,21 @@ const handler = inject(createHandler, {
   audit,
 });
 ```
+
+Lazy singletons [#lazy-singletons]
+
+`once()` defers expensive setup until first use and shares the result with every caller. Concurrent callers of an async factory share the same in-flight promise, and failed initialization is not cached, so the next call retries.
+
+```ts
+import { once } from "yieldless/di";
+
+const getDb = once(() => connect(process.env.DATABASE_URL));
+
+// Everywhere else:
+const db = await getDb();
+```
+
+`getDb.reset()` discards the cached value; `getDb.called` reports whether a value is currently cached.
 
 Why this stays readable [#why-this-stays-readable]
 

@@ -39,7 +39,7 @@ Behavior notes [#behavior-notes]
 * `subscribe()` returns an async iterable subscription.
 * `subscription.close()` removes that subscriber and closes its internal queue.
 * `close(reason)` closes all subscribers and prevents future publishes.
-* Each subscriber has its own queue. `subscriberCapacity` can bound per-subscriber buffering.
+* Each subscriber has its own queue. `subscriberCapacity` bounds per-subscriber buffering as a sliding window: when a slow subscriber's queue is full, its oldest buffered value is dropped so the publisher never waits and memory stays bounded.
 
 Good [#good]
 

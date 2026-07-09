@@ -10,9 +10,12 @@ Exports [#exports]
 
 * `createSemaphore(capacity): Semaphore`
 * `withPermit(semaphore, operation, options): Promise<SafeResult<T, E>>`
+* `createKeyedMutex<Key>(): KeyedMutex<Key>`
+* `withLock(mutex, key, operation, options): Promise<SafeResult<T, E>>`
 * `createRateLimiter({ limit, intervalMs }): RateLimiter`
 * `type Semaphore = { acquire, tryAcquire, withPermit, available, capacity, pending }`
 * `type SemaphorePermit = { release, [Symbol.dispose] }`
+* `type KeyedMutex<Key> = { withLock, isLocked, size }`
 * `type RateLimiter = { take, takeSafe, clear, pending }`
 
 Example [#example]
@@ -28,6 +31,19 @@ const [error, result] = await withPermit(
   (signal) => safeTry(runGitCommand(repoPath, ["status"], { signal })),
   { signal },
 );
+```
+
+Serialize work per key while different keys run in parallel:
+
+```ts
+import { createKeyedMutex } from "yieldless/limiter";
+
+const accounts = createKeyedMutex<string>();
+
+await accounts.withLock(accountId, async (_signal) => {
+  const balance = await readBalance(accountId);
+  await writeBalance(accountId, balance + amount);
+});
 ```
 
 Pace API calls:
@@ -51,6 +67,8 @@ Behavior notes [#behavior-notes]
 * `tryAcquire()` returns `null` instead of waiting.
 * `withPermit()` always releases the permit in a `finally` block.
 * The exported `withPermit()` helper expects tuple-returning work and normalizes acquisition or thrown failures into tuple errors.
+* `createKeyedMutex()` creates one single-permit semaphore per key on demand and removes it when the key has no active or waiting work, so long-lived processes do not accumulate lock objects.
+* Use `singleFlight()` instead of a keyed mutex when duplicate callers should share one result rather than run one after another.
 * `createRateLimiter()` schedules calls into fixed-size windows.
 * `rateLimiter.clear(reason)` rejects pending waiters.
 

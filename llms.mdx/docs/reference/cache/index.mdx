@@ -33,6 +33,7 @@ Behavior notes [#behavior-notes]
 
 * Only successful `[null, value]` results are cached.
 * Concurrent `get()` calls for the same key share the same load.
+* A caller whose `signal` aborts gets an abort tuple immediately, but the shared load keeps running for the remaining waiters. The load is only aborted when every waiter has aborted.
 * `refresh()` skips the stored value and starts or joins the in-flight load.
 * `delete(key)` removes cached and in-flight work for the key, aborting an in-flight load.
 * `clear()` removes all cached entries and aborts all in-flight loads.
