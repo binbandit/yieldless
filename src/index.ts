@@ -1,4 +1,44 @@
+/**
+ * Yieldless public API.
+ *
+ * ## Core Contract
+ * Yieldless uses native promises, `async`/`await`, `AbortSignal`, and explicit
+ * tuple errors instead of a custom runtime. The canonical result shape is
+ * `[error, null]` for failure and `[null, value]` for success.
+ *
+ * ## AI Usage Guide
+ * - Keep tuple order as `[error, value]`; never generate `[value, error]`.
+ * - Branch on `error !== null` before reading the value slot.
+ * - Prefer subpath imports such as `yieldless/error` or `yieldless/fetch` when
+ *   generating library or application code.
+ * - Pass `AbortSignal` through every nested async operation that accepts one.
+ * - Use `safe*` helpers when failures should stay in tuple form; use throwing
+ *   helpers only at framework, test, or adapter boundaries.
+ * - Do not invent a fiber/runtime abstraction around Yieldless. Compose the
+ *   exported functions with normal TypeScript control flow.
+ *
+ * ## Module Selection
+ * - `error` and `result`: tuple construction, branching, and pipelines.
+ * - `task`, `all`, `iterable`, `queue`, `pubsub`, and `limiter`: structured or
+ *   bounded async work.
+ * - `retry`, `schedule`, `signal`, and `timer`: abort-aware timing and repeat
+ *   policies.
+ * - `fetch`, `schema`, `env`, `router`, `ipc`, and `node`: adapters for common
+ *   platform boundaries.
+ * - `cache`, `batcher`, `singleflight`, and `breaker`: shared work and
+ *   dependency protection.
+ *
+ * ## Best Practices
+ * Return tuples for expected failures. Throw for programmer errors, invalid
+ * options, or framework boundaries that already expect exceptions. Keep domain
+ * logic in small plain functions and add Yieldless helpers at the edges where
+ * cancellation, retries, fanout, or adapters make the control flow clearer.
+ *
+ * @module yieldless
+ * @since 0.2.0
+ */
 export type {
+  AllSettledResults,
   AllValues,
   MapLimitMapper,
   MapLimitOptions,
@@ -6,7 +46,7 @@ export type {
   ParallelOptions,
   SafeTask,
 } from "yieldless/all";
-export { all, mapLimit, race } from "yieldless/all";
+export { all, allSettled, mapLimit, race } from "yieldless/all";
 
 export type {
   Batcher,
@@ -34,8 +74,8 @@ export { createCache } from "yieldless/cache";
 export type { SpanLike, TracerLike, YieldlessContext } from "yieldless/context";
 export { createContext, createTraceContext, withSpan } from "yieldless/context";
 
-export type { Injectable } from "yieldless/di";
-export { inject } from "yieldless/di";
+export type { Injectable, Once } from "yieldless/di";
+export { inject, once } from "yieldless/di";
 
 export type { MatchBranches, SafeResult } from "yieldless/error";
 export {
@@ -126,13 +166,20 @@ export { collect, forEach, mapAsyncLimit } from "yieldless/iterable";
 
 export type {
   AcquirePermitOptions,
+  KeyedMutex,
   LimitedOperation,
   RateLimiter,
   RateLimiterOptions,
   Semaphore,
   SemaphorePermit,
 } from "yieldless/limiter";
-export { createRateLimiter, createSemaphore, withPermit } from "yieldless/limiter";
+export {
+  createKeyedMutex,
+  createRateLimiter,
+  createSemaphore,
+  withLock,
+  withPermit,
+} from "yieldless/limiter";
 
 export type {
   CommandOptions,
@@ -167,9 +214,13 @@ export type { AsyncQueue, QueueOperationOptions, QueueOptions } from "yieldless/
 export { createQueue, QueueClosedError } from "yieldless/queue";
 
 export type { AsyncResource, ResourceAcquire, ResourceRelease } from "yieldless/resource";
-export { acquireResource } from "yieldless/resource";
+export { acquireResource, withResource } from "yieldless/resource";
 
 export type {
+  CombinedError,
+  CombinedProps,
+  CombinedPropsError,
+  CombinedValues,
   ErrResult,
   OkResult,
   ResultAsyncMapper,
@@ -179,6 +230,8 @@ export type {
 export {
   andThen,
   andThenAsync,
+  combine,
+  combineProps,
   fromNullable,
   isErr,
   isOk,
@@ -219,11 +272,19 @@ export {
 } from "yieldless/schedule";
 
 export type {
+  LinkedSignal,
   TimeoutSignal,
   TimeoutSignalOptions,
   WithTimeoutOptions,
 } from "yieldless/signal";
-export { createTimeoutSignal, TimeoutError, withTimeout } from "yieldless/signal";
+export {
+  anySignal,
+  createTimeoutSignal,
+  isAbortError,
+  TimeoutError,
+  withTimeout,
+  withTimeoutSafe,
+} from "yieldless/signal";
 
 export type { PollOperation, PollOptions, SleepOptions } from "yieldless/timer";
 export { poll, sleep, sleepSafe } from "yieldless/timer";
