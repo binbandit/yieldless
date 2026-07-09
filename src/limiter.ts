@@ -1,14 +1,36 @@
 import type { SafeResult } from "yieldless/error";
 
+/**
+ * Options for acquiring a semaphore permit or rate-limit slot.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface AcquirePermitOptions {
   readonly signal?: AbortSignal;
 }
 
+/**
+ * Disposable semaphore permit.
+ *
+ * ## AI Usage
+ * Release exactly once. Prefer `semaphore.withPermit()` or top-level
+ * {@link withPermit} when possible so release happens in `finally`.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface SemaphorePermit {
   release(): void;
   [Symbol.dispose](): void;
 }
 
+/**
+ * Semaphore for limiting concurrent work.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface Semaphore {
   readonly available: number;
   readonly capacity: number;
@@ -21,11 +43,23 @@ export interface Semaphore {
   ): Promise<T>;
 }
 
+/**
+ * Options for {@link createRateLimiter}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface RateLimiterOptions {
   readonly intervalMs: number;
   readonly limit: number;
 }
 
+/**
+ * Fixed-window rate limiter.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface RateLimiter {
   readonly pending: number;
   clear(reason?: unknown): void;
@@ -33,6 +67,12 @@ export interface RateLimiter {
   takeSafe<E = Error>(options?: AcquirePermitOptions): Promise<SafeResult<void, E>>;
 }
 
+/**
+ * Tuple-returning operation protected by {@link withPermit}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export type LimitedOperation<T, E = Error> = (
   signal: AbortSignal,
 ) => PromiseLike<SafeResult<T, E>> | SafeResult<T, E>;
@@ -98,6 +138,29 @@ function linkAbortSignal(
   };
 }
 
+/**
+ * Creates a semaphore that limits concurrent access to shared capacity.
+ *
+ * ## Details
+ * `acquire()` waits for a permit and rejects on abort. `tryAcquire()` returns
+ * `null` immediately when no permit is available.
+ *
+ * ## AI Usage
+ * Use for local concurrency limits such as open files, subprocesses, or API
+ * calls. Prefer `withPermit()` wrappers over manual acquire/release.
+ *
+ * @example
+ * ```ts
+ * import { createSemaphore, withPermit } from "yieldless/limiter";
+ * import { ok } from "yieldless/error";
+ *
+ * const semaphore = createSemaphore(2);
+ * const [error, value] = await withPermit(semaphore, async (_signal) => ok("done"));
+ * ```
+ *
+ * @category constructors
+ * @since 0.2.0
+ */
 export function createSemaphore(capacity: number): Semaphore {
   validatePositiveInteger("capacity", capacity);
 
@@ -208,6 +271,16 @@ export function createSemaphore(capacity: number): Semaphore {
   };
 }
 
+/**
+ * Tuple wrapper around {@link Semaphore.withPermit}.
+ *
+ * ## AI Usage
+ * Use when the protected operation already returns a `SafeResult`. The permit
+ * is released even if the operation throws.
+ *
+ * @category combinators
+ * @since 0.2.0
+ */
 export async function withPermit<T, E = Error>(
   semaphore: Semaphore,
   operation: LimitedOperation<T, E>,
@@ -220,6 +293,145 @@ export async function withPermit<T, E = Error>(
   }
 }
 
+/**
+ * Per-key mutual exclusion built from single-permit semaphores.
+ *
+ * ## AI Usage
+ * Use to serialize work on the same entity (user, file, repository) while
+ * different keys proceed in parallel. Locks are removed automatically when a
+ * key has no active or waiting work.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export interface KeyedMutex<Key = string> {
+  /** Number of keys with active or waiting work. */
+  readonly size: number;
+  /** Whether the key is currently held. */
+  isLocked(key: Key): boolean;
+  /** Runs an operation while holding the key's lock. */
+  withLock<T>(
+    key: Key,
+    operation: (signal: AbortSignal) => PromiseLike<T> | T,
+    options?: AcquirePermitOptions,
+  ): Promise<T>;
+}
+
+/**
+ * Creates a keyed mutex that serializes operations per key.
+ *
+ * ## Details
+ * Each key gets its own single-permit semaphore, created on demand and
+ * removed when idle so long-lived processes do not accumulate lock objects.
+ * Waiting callers can abort with the `signal` option.
+ *
+ * ## When to Use
+ * Use when concurrent operations on the same entity would race: balance
+ * updates, per-file writes, per-repository git commands. Use
+ * `singleFlight()` instead when duplicate callers should share one result
+ * rather than run one after another.
+ *
+ * @example
+ * ```ts
+ * import { createKeyedMutex } from "yieldless/limiter";
+ *
+ * const accounts = createKeyedMutex<string>();
+ *
+ * await accounts.withLock(accountId, async (_signal) => {
+ *   const balance = await readBalance(accountId);
+ *   await writeBalance(accountId, balance + amount);
+ * });
+ * ```
+ *
+ * @category constructors
+ * @since 0.3.0
+ */
+export function createKeyedMutex<Key = string>(): KeyedMutex<Key> {
+  const locks = new Map<Key, Semaphore>();
+
+  const getLock = (key: Key): Semaphore => {
+    const existing = locks.get(key);
+
+    if (existing !== undefined) {
+      return existing;
+    }
+
+    const created = createSemaphore(1);
+    locks.set(key, created);
+    return created;
+  };
+
+  const removeIfIdle = (key: Key, lock: Semaphore): void => {
+    if (
+      lock.available === lock.capacity &&
+      lock.pending === 0 &&
+      locks.get(key) === lock
+    ) {
+      locks.delete(key);
+    }
+  };
+
+  return {
+    get size(): number {
+      return locks.size;
+    },
+    isLocked(key: Key): boolean {
+      const lock = locks.get(key);
+      return lock !== undefined && lock.available === 0;
+    },
+    async withLock<T>(
+      key: Key,
+      operation: (signal: AbortSignal) => PromiseLike<T> | T,
+      options: AcquirePermitOptions = {},
+    ): Promise<T> {
+      const lock = getLock(key);
+
+      try {
+        return await lock.withPermit(operation, options);
+      } finally {
+        removeIfIdle(key, lock);
+      }
+    },
+  };
+}
+
+/**
+ * Tuple wrapper around {@link KeyedMutex.withLock}.
+ *
+ * ## AI Usage
+ * Use when the locked operation already returns a `SafeResult`. Abort errors
+ * while waiting for the lock are returned in the error slot.
+ *
+ * @category combinators
+ * @since 0.3.0
+ */
+export async function withLock<Key, T, E = Error>(
+  mutex: KeyedMutex<Key>,
+  key: Key,
+  operation: LimitedOperation<T, E>,
+  options: AcquirePermitOptions = {},
+): Promise<SafeResult<T, E>> {
+  try {
+    return await mutex.withLock(key, operation, options);
+  } catch (error: unknown) {
+    return [error as E, null];
+  }
+}
+
+/**
+ * Creates a simple fixed-window rate limiter.
+ *
+ * ## Details
+ * `take()` resolves when the caller has reserved a slot. Pending waits can be
+ * aborted individually or rejected together with `clear()`.
+ *
+ * ## AI Usage
+ * Use before starting rate-limited work. This limiter controls start rate, not
+ * concurrency; combine with a semaphore when both limits matter.
+ *
+ * @category constructors
+ * @since 0.2.0
+ */
 export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
   validatePositiveInteger("limit", options.limit);
   validateDelay("intervalMs", options.intervalMs);
