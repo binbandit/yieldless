@@ -11,6 +11,7 @@ description: Native async disposal with acquire and release functions.
 - `type ResourceRelease<T> = (resource: T) => PromiseLike<void> | void`
 - `interface AsyncResource<T> extends AsyncDisposable { readonly value: T }`
 - `acquireResource(acquire, release): Promise<AsyncResource<T>>`
+- `withResource(acquire, release, use): Promise<Return>` — functional scope; works without `await using` support
 
 ## Example
 
@@ -21,6 +22,18 @@ import { acquireResource } from "yieldless/resource";
   await using db = await acquireResource(connect, disconnect);
   await db.value.query("select 1");
 }
+```
+
+When the runtime or TypeScript configuration does not support explicit resource management, or the resource's lifetime matches one callback, use `withResource()`:
+
+```ts
+import { withResource } from "yieldless/resource";
+
+const rows = await withResource(
+  connect,
+  disconnect,
+  (db) => db.query("select 1"),
+);
 ```
 
 ## Where it fits
@@ -63,4 +76,4 @@ await disconnect(client);
 return result;
 ```
 
-Use `await using` when the TypeScript target and runtime support it. Otherwise keep `try` / `finally` explicit.
+Use `await using` when the TypeScript target and runtime support it. Otherwise use `withResource()` so release still runs on every path.

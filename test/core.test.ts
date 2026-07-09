@@ -11,7 +11,7 @@ import {
   unwrapOr,
   unwrapOrElse,
 } from "yieldless/error";
-import { acquireResource } from "yieldless/resource";
+import { acquireResource, withResource } from "yieldless/resource";
 
 describe("yieldless/error", () => {
   it("returns a success tuple for resolved promises", async () => {
@@ -157,6 +157,45 @@ describe("yieldless/resource", () => {
 
     await resource[Symbol.asyncDispose]();
     await resource[Symbol.asyncDispose]();
+
+    expect(released).toEqual(["db"]);
+  });
+
+  it("withResource releases after use and returns the result", async () => {
+    const events: string[] = [];
+
+    const result = await withResource(
+      () => {
+        events.push("acquire");
+        return { id: "db" };
+      },
+      (value) => {
+        events.push(`release:${value.id}`);
+      },
+      async (value) => {
+        events.push(`use:${value.id}`);
+        return "rows";
+      },
+    );
+
+    expect(result).toBe("rows");
+    expect(events).toEqual(["acquire", "use:db", "release:db"]);
+  });
+
+  it("withResource releases even when the operation throws", async () => {
+    const released: string[] = [];
+
+    await expect(
+      withResource(
+        () => ({ id: "db" }),
+        (value) => {
+          released.push(value.id);
+        },
+        () => {
+          throw new Error("query failed");
+        },
+      ),
+    ).rejects.toThrow("query failed");
 
     expect(released).toEqual(["db"]);
   });
