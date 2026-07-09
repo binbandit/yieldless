@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { all, mapLimit, race } from "yieldless/all";
+import { all, allSettled, mapLimit, race } from "yieldless/all";
 import { runTaskGroup } from "yieldless/task";
 
 describe("yieldless/all", () => {
@@ -41,6 +41,51 @@ describe("yieldless/all", () => {
     expect(result[0]?.message).toBe("boom");
     expect(result[1]).toBeNull();
     expect(siblingAborted).toBe(true);
+  });
+});
+
+describe("yieldless/allSettled", () => {
+  it("returns every task's tuple without failing fast", async () => {
+    let secondRan = false;
+
+    const [first, second, third] = await allSettled([
+      async () => [new Error("boom"), null] as const,
+      async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        secondRan = true;
+        return [null, "late"] as const;
+      },
+      async () => [null, 3] as const,
+    ] as const);
+
+    expect(first[0]?.message).toBe("boom");
+    expect(second).toEqual([null, "late"]);
+    expect(third).toEqual([null, 3]);
+    expect(secondRan).toBe(true);
+  });
+
+  it("propagates parent cancellation to every task", async () => {
+    const controller = new AbortController();
+    const reason = new Error("shutdown");
+
+    const running = allSettled(
+      [
+        async (signal) =>
+          new Promise<readonly [Error, null]>((resolve) => {
+            signal.addEventListener(
+              "abort",
+              () => resolve([signal.reason as Error, null]),
+              { once: true },
+            );
+          }),
+      ],
+      { signal: controller.signal },
+    );
+
+    controller.abort(reason);
+    const [only] = await running;
+
+    expect(only[0]).toBe(reason);
   });
 });
 
