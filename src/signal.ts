@@ -119,8 +119,8 @@ export function createTimeoutSignal(
   timeoutMs: number,
   options: TimeoutSignalOptions = {},
 ): TimeoutSignal {
-  if (timeoutMs < 0) {
-    throw new RangeError("timeoutMs cannot be negative.");
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {
+    throw new RangeError("timeoutMs must be a non-negative finite number.");
   }
 
   return new TimeoutSignalController(timeoutMs, options);

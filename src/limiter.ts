@@ -192,12 +192,16 @@ export function createSemaphore(capacity: number): Semaphore {
     ): Promise<T> {
       const controller = new AbortController();
       const cleanup = linkAbortSignal(options.signal, controller);
-      const permit = await this.acquire({ signal: controller.signal });
 
       try {
-        return await operation(controller.signal);
+        const permit = await this.acquire({ signal: controller.signal });
+
+        try {
+          return await operation(controller.signal);
+        } finally {
+          permit.release();
+        }
       } finally {
-        permit.release();
         cleanup();
       }
     },

@@ -78,6 +78,14 @@ describe("yieldless/signal", () => {
   });
 
   it("rejects invalid timeout values", () => {
-    expect(() => createTimeoutSignal(-1)).toThrow("timeoutMs cannot be negative.");
+    expect(() => createTimeoutSignal(-1)).toThrow(
+      "timeoutMs must be a non-negative finite number.",
+    );
+    expect(() => createTimeoutSignal(Number.NaN)).toThrow(
+      "timeoutMs must be a non-negative finite number.",
+    );
+    expect(() => createTimeoutSignal(Number.POSITIVE_INFINITY)).toThrow(
+      "timeoutMs must be a non-negative finite number.",
+    );
   });
 });
