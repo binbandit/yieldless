@@ -66,6 +66,70 @@ describe("yieldless/cache", () => {
     expect(cache.has("c")).toBe(true);
   });
 
+  it("keeps a shared load alive when only one of several callers aborts", async () => {
+    let sawAbort = false;
+    const cache = createCache({
+      load: async (_key: string, signal: AbortSignal) => {
+        signal.addEventListener("abort", () => {
+          sawAbort = true;
+        }, { once: true });
+
+        await new Promise((resolve) => {
+          setTimeout(resolve, 20);
+        });
+
+        return [null, "value"] as const;
+      },
+    });
+
+    const controller = new AbortController();
+    const aborting = cache.get("a", { signal: controller.signal });
+    const patient = cache.get("a");
+
+    controller.abort(new Error("caller gone"));
+
+    const [abortError, abortValue] = await aborting;
+    expect(abortValue).toBeNull();
+    expect(abortError?.message).toBe("caller gone");
+
+    await expect(patient).resolves.toEqual([null, "value"]);
+    expect(sawAbort).toBe(false);
+  });
+
+  it("aborts the shared load when every caller aborts", async () => {
+    let sawAbort = false;
+    const cache = createCache({
+      load: async (_key: string, signal: AbortSignal) => {
+        await new Promise<void>((resolve) => {
+          signal.addEventListener("abort", () => {
+            sawAbort = true;
+            resolve();
+          }, { once: true });
+        });
+
+        return [signal.reason as Error, null] as const;
+      },
+    });
+
+    const first = new AbortController();
+    const second = new AbortController();
+    const one = cache.get("a", { signal: first.signal });
+    const two = cache.get("a", { signal: second.signal });
+
+    // Let the deferred load start before the callers walk away.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    first.abort(new Error("first gone"));
+    second.abort(new Error("second gone"));
+
+    const [oneError] = await one;
+    const [twoError] = await two;
+
+    expect(oneError?.message).toBe("first gone");
+    expect(twoError?.message).toBe("second gone");
+    expect(sawAbort).toBe(true);
+  });
+
   it("aborts deleted in-flight entries", async () => {
     const cache = createCache({
       load: async (_key: string, signal: AbortSignal) => {

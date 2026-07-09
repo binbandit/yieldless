@@ -1,5 +1,15 @@
 import type { SafeResult } from "yieldless/error";
 
+/**
+ * Options for {@link createCache}.
+ *
+ * ## AI Usage
+ * Provide `getKey` for object keys whose JSON representation may be unstable
+ * or too large. The `load` function should respect the provided signal.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface CacheOptions<Key, Value, E = Error> {
   readonly getKey?: (key: Key) => string;
   readonly load: (key: Key, signal: AbortSignal) => PromiseLike<SafeResult<Value, E>> | SafeResult<Value, E>;
@@ -7,10 +17,22 @@ export interface CacheOptions<Key, Value, E = Error> {
   readonly ttlMs?: number;
 }
 
+/**
+ * Options for cache reads and refreshes.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface CacheGetOptions {
   readonly signal?: AbortSignal;
 }
 
+/**
+ * Snapshot of cache counters and current occupancy.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface CacheStats {
   readonly hits: number;
   readonly inFlight: number;
@@ -18,6 +40,17 @@ export interface CacheStats {
   readonly size: number;
 }
 
+/**
+ * TTL/LRU cache with shared in-flight loads.
+ *
+ * ## AI Usage
+ * `get()` may start a load, `refresh()` always bypasses the stored value, and
+ * `delete()` aborts an in-flight load for that key. Callers should branch on the
+ * returned tuple instead of assuming a value.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface Cache<Key, Value, E = Error> {
   readonly size: number;
   clear(): void;
@@ -36,6 +69,9 @@ interface CacheEntry<Value> {
 interface InFlight<Value, E> {
   readonly controller: AbortController;
   readonly promise: Promise<SafeResult<Value, E>>;
+  /** Callers still waiting on this load. The load is only aborted by caller
+   * signals when every remaining waiter has aborted. */
+  waiters: number;
 }
 
 function createAbortReason(signal: AbortSignal): unknown {
@@ -44,30 +80,6 @@ function createAbortReason(signal: AbortSignal): unknown {
   }
 
   return new DOMException("This operation was aborted.", "AbortError");
-}
-
-function linkAbortSignal(
-  signal: AbortSignal | undefined,
-  controller: AbortController,
-): () => void {
-  if (signal === undefined) {
-    return (): void => undefined;
-  }
-
-  if (signal.aborted) {
-    controller.abort(createAbortReason(signal));
-    return (): void => undefined;
-  }
-
-  const onAbort = (): void => {
-    controller.abort(createAbortReason(signal));
-  };
-
-  signal.addEventListener("abort", onAbort, { once: true });
-
-  return (): void => {
-    signal.removeEventListener("abort", onAbort);
-  };
 }
 
 function validateOptions(maxSize: number, ttlMs: number): void {
@@ -84,6 +96,39 @@ function defaultGetKey(key: unknown): string {
   return typeof key === "string" ? key : JSON.stringify(key);
 }
 
+/**
+ * Creates a small TTL/LRU cache that deduplicates concurrent loads per key.
+ *
+ * ## Details
+ * Successful loads are stored. Failed loads are returned to all waiters but are
+ * not cached. A fresh cache hit updates recency for LRU eviction.
+ *
+ * When several callers share one in-flight load, a caller whose signal aborts
+ * receives an abort tuple immediately, but the underlying load keeps running
+ * for the remaining waiters. The load itself is only aborted when every waiter
+ * has aborted, or when `delete()` / `clear()` is called.
+ *
+ * ## AI Usage
+ * Use this for read-through caches around idempotent lookups. Do not cache
+ * user-specific or permission-sensitive data unless the key includes the
+ * complete security context.
+ *
+ * @example
+ * ```ts
+ * import { createCache } from "yieldless/cache";
+ * import { ok } from "yieldless/error";
+ *
+ * const cache = createCache({
+ *   load: async (id: string, _signal) => ok({ id }),
+ *   ttlMs: 1_000,
+ * });
+ *
+ * const [error, value] = await cache.get("user_1");
+ * ```
+ *
+ * @category constructors
+ * @since 0.2.0
+ */
 export function createCache<Key, Value, E = Error>(
   options: CacheOptions<Key, Value, E>,
 ): Cache<Key, Value, E> {
@@ -134,6 +179,58 @@ export function createCache<Key, Value, E = Error>(
     }
   };
 
+  const joinLoad = (
+    entry: InFlight<Value, E>,
+    signal: AbortSignal | undefined,
+  ): Promise<SafeResult<Value, E>> => {
+    entry.waiters += 1;
+
+    if (signal === undefined) {
+      return entry.promise;
+    }
+
+    if (signal.aborted) {
+      entry.waiters -= 1;
+
+      if (entry.waiters === 0) {
+        entry.controller.abort(createAbortReason(signal));
+      }
+
+      return Promise.resolve([createAbortReason(signal) as E, null]);
+    }
+
+    return new Promise<SafeResult<Value, E>>((resolve): void => {
+      let settled = false;
+
+      const onAbort = (): void => {
+        if (settled) {
+          return;
+        }
+
+        settled = true;
+        entry.waiters -= 1;
+
+        if (entry.waiters === 0) {
+          entry.controller.abort(createAbortReason(signal));
+        }
+
+        resolve([createAbortReason(signal) as E, null]);
+      };
+
+      signal.addEventListener("abort", onAbort, { once: true });
+
+      void entry.promise.then((result): void => {
+        if (settled) {
+          return;
+        }
+
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        resolve(result);
+      });
+    });
+  };
+
   const loadFresh = (
     originalKey: Key,
     key: string,
@@ -142,11 +239,10 @@ export function createCache<Key, Value, E = Error>(
     const existing = inFlight.get(key);
 
     if (existing !== undefined) {
-      return existing.promise;
+      return joinLoad(existing, signal);
     }
 
     const controller = new AbortController();
-    const cleanup = linkAbortSignal(signal, controller);
     const promise = Promise.resolve()
       .then(async (): Promise<SafeResult<Value, E>> => {
         if (controller.signal.aborted) {
@@ -166,16 +262,18 @@ export function createCache<Key, Value, E = Error>(
         }
       })
       .finally((): void => {
-        cleanup();
         inFlight.delete(key);
       });
 
-    inFlight.set(key, {
+    const entry: InFlight<Value, E> = {
       controller,
       promise,
-    });
+      waiters: 0,
+    };
 
-    return promise;
+    inFlight.set(key, entry);
+
+    return joinLoad(entry, signal);
   };
 
   return {
