@@ -1,21 +1,51 @@
 import type { SafeResult } from "yieldless/error";
 
+/**
+ * Sync or async iterable accepted by iterable helpers.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export type AnyIterable<T> = Iterable<T> | AsyncIterable<T>;
 
+/**
+ * Shared iterable options.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface IterableOptions {
   readonly signal?: AbortSignal;
 }
 
+/**
+ * Options for {@link mapAsyncLimit}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface MapAsyncLimitOptions extends IterableOptions {
   readonly concurrency: number;
 }
 
+/**
+ * Tuple-returning worker used by {@link forEach}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export type IterableWorker<Item, E = Error> = (
   item: Item,
   index: number,
   signal: AbortSignal,
 ) => PromiseLike<SafeResult<void, E>> | SafeResult<void, E>;
 
+/**
+ * Tuple-returning mapper used by {@link mapAsyncLimit}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export type IterableMapper<Item, Value, E = Error> = (
   item: Item,
   index: number,
@@ -74,6 +104,13 @@ function validateConcurrency(concurrency: number): void {
 
 /**
  * Collects every item from a sync or async iterable into an array tuple.
+ *
+ * ## AI Usage
+ * Use for bounded streams. Do not collect unbounded async iterables; process
+ * them incrementally with {@link forEach} or {@link mapAsyncLimit}.
+ *
+ * @category utilities
+ * @since 0.2.0
  */
 export async function collect<T, E = Error>(
   iterable: AnyIterable<T>,
@@ -106,6 +143,17 @@ export async function collect<T, E = Error>(
 
 /**
  * Runs a tuple-returning worker for every iterable item in sequence.
+ *
+ * ## Details
+ * Stops on the first tuple error or abort. The worker receives a shared signal
+ * and a zero-based item index.
+ *
+ * ## AI Usage
+ * Use `forEach()` when order matters or side effects must run sequentially.
+ * Use {@link mapAsyncLimit} for bounded parallel processing.
+ *
+ * @category combinators
+ * @since 0.2.0
  */
 export async function forEach<Item, E = Error>(
   iterable: AnyIterable<Item>,
@@ -150,6 +198,29 @@ export async function forEach<Item, E = Error>(
 /**
  * Maps a sync or async iterable with bounded parallelism and preserves input
  * order in the returned array.
+ *
+ * ## Details
+ * The helper reads ahead only up to `concurrency`, closes the iterator on
+ * failure, and aborts the shared signal when a mapper fails.
+ *
+ * ## AI Usage
+ * Prefer this for async generators, file streams, paginated data, or any input
+ * that should not be materialized before processing.
+ *
+ * @example
+ * ```ts
+ * import { mapAsyncLimit } from "yieldless/iterable";
+ * import { ok } from "yieldless/error";
+ *
+ * const [error, values] = await mapAsyncLimit(
+ *   [1, 2, 3],
+ *   (value, _index, _signal) => ok(value * 2),
+ *   { concurrency: 2 },
+ * );
+ * ```
+ *
+ * @category combinators
+ * @since 0.2.0
  */
 export async function mapAsyncLimit<Item, Value, E = Error>(
   iterable: AnyIterable<Item>,
@@ -189,8 +260,15 @@ export async function mapAsyncLimit<Item, Value, E = Error>(
   };
 
   const closeIterator = async (): Promise<void> => {
-    if (typeof iterator.return === "function") {
+    if (typeof iterator.return !== "function") {
+      return;
+    }
+
+    try {
       await iterator.return(undefined);
+    } catch {
+      // The original failure or abort reason is what callers should see;
+      // cleanup errors from the source iterator must not escape a tuple API.
     }
   };
 
