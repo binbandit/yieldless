@@ -12,7 +12,7 @@ Use it around external services, subprocess-heavy integrations, or any expensive
 - `createCircuitBreaker(operation, options): CircuitBreaker`
 - `class CircuitOpenError extends Error`
 - `type CircuitBreakerState = "closed" | "half-open" | "open"`
-- `type CircuitBreakerOptions = { failureThreshold, cooldownMs, successThreshold, shouldTrip, onStateChange }`
+- `type CircuitBreakerOptions = { failureThreshold, cooldownMs, successThreshold, shouldTrip, signal, onStateChange }`
 - `type CircuitBreaker = callable & { state, failureCount, reset }`
 
 ## Example
@@ -38,8 +38,10 @@ const [error, user] = await loadGitHubUser("octocat");
 - The breaker opens after `failureThreshold` tripping failures.
 - While open, calls return `[new CircuitOpenError(), null]`.
 - After `cooldownMs`, the next call moves the breaker to `half-open`.
+- While half-open, at most `successThreshold` probe calls run concurrently; extra callers keep receiving `CircuitOpenError` so the recovering dependency is not stampeded.
 - A half-open success closes the breaker once `successThreshold` is reached.
 - A half-open failure opens it again.
+- Each call receives an `AbortSignal` linked to the optional creation-time `signal` option, so shutting down a scope aborts in-flight calls.
 - `shouldTrip(error)` lets you ignore expected failures such as validation errors.
 - `reset()` closes the breaker and clears counts.
 
