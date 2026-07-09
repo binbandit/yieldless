@@ -48,6 +48,24 @@ describe("yieldless/pubsub", () => {
     expect(bus.subscriberCount).toBe(0);
   });
 
+  it("drops the oldest value for slow bounded subscribers", async () => {
+    const bus = createPubSub<number>({ subscriberCapacity: 2 });
+    const subscription = bus.subscribe();
+
+    bus.publish(1);
+    bus.publish(2);
+    bus.publish(3);
+
+    await expect(subscription.next()).resolves.toEqual({
+      done: false,
+      value: 2,
+    });
+    await expect(subscription.next()).resolves.toEqual({
+      done: false,
+      value: 3,
+    });
+  });
+
   it("ends subscribers when the pubsub closes", async () => {
     const bus = createPubSub<string>();
     const subscription = bus.subscribe();

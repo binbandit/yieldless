@@ -11,7 +11,7 @@ The queue supports bounded capacity, producer backpressure, abortable waits, exp
 
 - `createQueue<T, E = Error>({ capacity }): AsyncQueue<T, E>`
 - `class QueueClosedError extends Error`
-- `type AsyncQueue<T, E> = { offer, take, close, drain, clear, size, capacity, closed, pendingOffers, pendingTakes } & AsyncIterable<T>`
+- `type AsyncQueue<T, E> = { offer, take, tryTake, close, drain, clear, size, capacity, closed, pendingOffers, pendingTakes } & AsyncIterable<T>`
 - `type QueueOperationOptions = { signal?: AbortSignal }`
 
 ## Example
@@ -37,6 +37,7 @@ await queue.offer("job-1", { signal });
 - A full bounded queue makes `offer()` wait until a consumer takes a value.
 - A waiting `take()` receives the next offered value immediately.
 - `offer()` and `take()` return tuple results instead of throwing on abort or close.
+- `tryTake()` takes without waiting: it returns a value tuple, `null` when the queue is empty and open, or the close reason tuple once the queue is closed and drained.
 - `close(reason)` resolves pending and future operations with `[reason, null]`.
 - Async iteration ends when the queue closes.
 - `drain()` removes buffered values and then gives pending offers a chance to enter the queue.

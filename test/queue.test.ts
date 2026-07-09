@@ -48,6 +48,30 @@ describe("yieldless/queue", () => {
     await expect(queue.take()).resolves.toEqual([reason, null]);
   });
 
+  it("tryTake returns buffered values, null when empty, and the close reason", async () => {
+    const queue = createQueue<number>();
+
+    expect(queue.tryTake()).toBeNull();
+
+    await queue.offer(7);
+    expect(queue.tryTake()).toEqual([null, 7]);
+
+    const reason = new QueueClosedError("done");
+    queue.close(reason);
+    expect(queue.tryTake()).toEqual([reason, null]);
+  });
+
+  it("tryTake unblocks a pending offer on a full queue", async () => {
+    const queue = createQueue<number>({ capacity: 1 });
+
+    await queue.offer(1);
+    const pending = queue.offer(2);
+
+    expect(queue.tryTake()).toEqual([null, 1]);
+    await expect(pending).resolves.toEqual([null, undefined]);
+    expect(queue.tryTake()).toEqual([null, 2]);
+  });
+
   it("supports async iteration until the queue closes", async () => {
     const queue = createQueue<number>();
     const seen: number[] = [];

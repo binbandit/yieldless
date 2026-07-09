@@ -1,13 +1,36 @@
 import type { SafeResult } from "yieldless/error";
 
+/**
+ * Options for {@link createQueue}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface QueueOptions {
+  /** Maximum buffered item count. Defaults to unbounded. */
   readonly capacity?: number;
 }
 
+/**
+ * Options for queue operations that may wait.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface QueueOperationOptions {
   readonly signal?: AbortSignal;
 }
 
+/**
+ * Abort-aware async queue.
+ *
+ * ## AI Usage
+ * `offer()` and `take()` return tuples because they may wait, abort, or observe
+ * a closed queue. Always branch on the error slot before using a taken value.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface AsyncQueue<T, E = Error> extends AsyncIterable<T> {
   readonly capacity: number;
   readonly closed: boolean;
@@ -19,8 +42,19 @@ export interface AsyncQueue<T, E = Error> extends AsyncIterable<T> {
   drain(): T[];
   offer(item: T, options?: QueueOperationOptions): Promise<SafeResult<void, E>>;
   take(options?: QueueOperationOptions): Promise<SafeResult<T, E>>;
+  /**
+   * Takes an item without waiting. Returns `null` when the queue is empty and
+   * open, and a closed-queue error tuple when the queue is closed and drained.
+   */
+  tryTake(): SafeResult<T, E> | null;
 }
 
+/**
+ * Default error used when a queue is closed.
+ *
+ * @category errors
+ * @since 0.2.0
+ */
 export class QueueClosedError extends Error {
   constructor(message = "Queue is closed.") {
     super(message);
@@ -70,6 +104,31 @@ function cleanupTakeWaiter<T, E>(waiter: TakeWaiter<T, E>): void {
   }
 }
 
+/**
+ * Creates an async queue with optional backpressure.
+ *
+ * ## Details
+ * When the queue is full, `offer()` waits until a consumer takes an item. When
+ * the queue is empty, `take()` waits until a producer offers one. Closing the
+ * queue resolves pending waiters with the close reason.
+ *
+ * ## AI Usage
+ * Use bounded capacity for producer/consumer workflows where memory pressure
+ * matters. Close queues when no more values will arrive so async iterators can
+ * finish.
+ *
+ * @example
+ * ```ts
+ * import { createQueue } from "yieldless/queue";
+ *
+ * const queue = createQueue<string>({ capacity: 1 });
+ * await queue.offer("job");
+ * const [error, job] = await queue.take();
+ * ```
+ *
+ * @category constructors
+ * @since 0.2.0
+ */
 export function createQueue<T, E = Error>(
   options: QueueOptions = {},
 ): AsyncQueue<T, E> {
@@ -223,13 +282,7 @@ export function createQueue<T, E = Error>(
         offerWaiters.push(waiter);
       });
     },
-    async take(
-      operationOptions: QueueOperationOptions = {},
-    ): Promise<SafeResult<T, E>> {
-      if (operationOptions.signal?.aborted) {
-        return [createAbortReason(operationOptions.signal) as E, null];
-      }
-
+    tryTake(): SafeResult<T, E> | null {
       const hasValue = values.length > 0;
       const value = values.shift();
 
@@ -248,6 +301,21 @@ export function createQueue<T, E = Error>(
 
       if (closed) {
         return [closeReason, null];
+      }
+
+      return null;
+    },
+    async take(
+      operationOptions: QueueOperationOptions = {},
+    ): Promise<SafeResult<T, E>> {
+      if (operationOptions.signal?.aborted) {
+        return [createAbortReason(operationOptions.signal) as E, null];
+      }
+
+      const immediate = queue.tryTake();
+
+      if (immediate !== null) {
+        return immediate;
       }
 
       return await new Promise<SafeResult<T, E>>((resolve): void => {
