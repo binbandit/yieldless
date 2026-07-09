@@ -20,6 +20,8 @@ description: Small tuple combinators for readable success and error pipelines.
 - `tapOkAsync(result, effect): Promise<SafeResult<T, E>>`
 - `tapErr(result, effect): SafeResult<T, E>`
 - `tapErrAsync(result, effect): Promise<SafeResult<T, E>>`
+- `combine(results): SafeResult<[..values], E>` — first error wins, heterogeneous tuple types are preserved with `as const`
+- `combineProps(shape): SafeResult<{ ..values }, E>` — object form; keys survive into the success value
 - `toPromise(result): Promise<T>`
 
 ## Example
@@ -84,6 +86,15 @@ Use `tapErr()` for logging or telemetry that should not change the result.
 ```ts
 return tapErr(result, (error) => {
   logger.warn({ error }, "load user failed");
+});
+```
+
+Use `combineProps()` to assemble a value from several independent tuple reads.
+
+```ts
+const [error, config] = combineProps({
+  databaseUrl: readEnv(process.env, "DATABASE_URL"),
+  port: mapOk(readEnv(process.env, "PORT"), Number),
 });
 ```
 

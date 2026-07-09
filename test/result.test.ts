@@ -4,6 +4,8 @@ import { err, ok } from "yieldless/error";
 import {
   andThen,
   andThenAsync,
+  combine,
+  combineProps,
   fromNullable,
   isErr,
   isOk,
@@ -19,6 +21,36 @@ import {
 } from "yieldless/result";
 
 describe("yieldless/result", () => {
+  it("combines a list of results into one tuple", () => {
+    expect(combine([ok(1), ok("two"), ok(true)] as const)).toEqual([
+      null,
+      [1, "two", true],
+    ]);
+
+    const failure = new Error("second failed");
+    expect(combine([ok(1), err(failure), ok(3)] as const)).toEqual([
+      failure,
+      null,
+    ]);
+  });
+
+  it("combines an object of results and keeps the keys", () => {
+    expect(
+      combineProps({
+        host: ok("localhost"),
+        port: ok(5432),
+      }),
+    ).toEqual([null, { host: "localhost", port: 5432 }]);
+
+    const failure = new Error("missing port");
+    expect(
+      combineProps({
+        host: ok("localhost"),
+        port: err(failure),
+      }),
+    ).toEqual([failure, null]);
+  });
+
   it("narrows tuple state with isOk and isErr", () => {
     expect(isOk(ok("ready"))).toBe(true);
     expect(isErr(ok("ready"))).toBe(false);
