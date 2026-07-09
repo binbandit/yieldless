@@ -1,11 +1,40 @@
+/**
+ * Unit of work that can be spawned inside a {@link TaskGroup}.
+ *
+ * ## Contract
+ * The task receives the group's shared `AbortSignal`. It may return a value or
+ * a promise. Throwing rejects the task and aborts siblings.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export type TaskFactory<T> = (signal: AbortSignal) => PromiseLike<T> | T;
 
+/**
+ * Structured concurrency scope created by {@link runTaskGroup}.
+ *
+ * ## AI Usage
+ * Spawn child work through `group.spawn()` instead of manually building an
+ * array of promises when sibling cancellation matters.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface TaskGroup {
+  /** Shared signal passed to spawned tasks and the root operation. */
   readonly signal: AbortSignal;
+  /** Starts a child task that is canceled when the group aborts. */
   spawn<T>(task: TaskFactory<T>): Promise<T>;
 }
 
+/**
+ * Options for {@link runTaskGroup}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface TaskGroupOptions {
+  /** Parent signal that aborts the whole group when triggered. */
   readonly signal?: AbortSignal;
 }
 
@@ -149,9 +178,33 @@ class TaskGroupController implements TaskGroup {
  * Runs a block of work with shared cancellation and sibling failure
  * propagation.
  *
+ * ## Details
  * Any task spawned through the group receives the same abort signal. The first
  * failure aborts the group, waits for every child to settle, then rethrows the
  * original error.
+ *
+ * ## When to Use
+ * Use `runTaskGroup()` when several promise-returning operations belong to the
+ * same request or job and should not outlive that scope.
+ *
+ * ## AI Usage
+ * Always pass the supplied signal into child APIs when possible. Await spawned
+ * tasks that the root operation depends on; unawaited children are still waited
+ * for during cleanup, but their result is otherwise discarded.
+ *
+ * @example
+ * ```ts
+ * import { runTaskGroup } from "yieldless/task";
+ *
+ * const value = await runTaskGroup(async (group) => {
+ *   const first = group.spawn(async (_signal) => "a");
+ *   const second = group.spawn(async (_signal) => "b");
+ *   return `${await first}${await second}`;
+ * });
+ * ```
+ *
+ * @category concurrency
+ * @since 0.2.0
  */
 export async function runTaskGroup<T>(
   operation: (group: TaskGroup, signal: AbortSignal) => PromiseLike<T> | T,

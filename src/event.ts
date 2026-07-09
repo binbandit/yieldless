@@ -1,7 +1,19 @@
 import type { SafeResult } from "yieldless/error";
 
+/**
+ * Event name accepted by Node-style emitters.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export type EventName = string | symbol;
 
+/**
+ * Minimal DOM-style event target interface used by {@link onceEvent}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface EventTargetLike {
   addEventListener(
     type: string,
@@ -15,6 +27,12 @@ export interface EventTargetLike {
   ): void;
 }
 
+/**
+ * Minimal Node-style event emitter interface used by {@link onceEvent}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface EventEmitterLike {
   once(eventName: EventName, listener: (...args: unknown[]) => void): unknown;
   off?(eventName: EventName, listener: (...args: unknown[]) => void): unknown;
@@ -24,10 +42,28 @@ export interface EventEmitterLike {
   ): unknown;
 }
 
+/**
+ * Event source supported by {@link onceEvent} and {@link onceEventSafe}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export type EventSourceLike = EventEmitterLike | EventTargetLike;
 
+/**
+ * Options for waiting on a single event.
+ *
+ * ## AI Usage
+ * Keep the default `rejectOn: "error"` for Node-style emitters. Set
+ * `rejectOn: false` only when the error event is expected data.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface OnceEventOptions {
+  /** Event name that rejects the wait, or `false` to disable rejection. */
   readonly rejectOn?: EventName | false;
+  /** Parent cancellation signal that removes listeners and rejects the wait. */
   readonly signal?: AbortSignal;
 }
 
@@ -66,6 +102,28 @@ function removeEmitterListener(
 
 /**
  * Waits for one event from an EventTarget-like or EventEmitter-like source.
+ *
+ * ## Details
+ * Listeners are removed after success, rejection, or abort. For Node-style
+ * emitters, multiple emitted arguments are returned as an array; a single
+ * argument is returned directly.
+ *
+ * ## AI Usage
+ * Use `onceEvent()` when throwing/rejecting fits the surrounding API. Use
+ * {@link onceEventSafe} inside tuple pipelines.
+ *
+ * @example
+ * ```ts
+ * import { onceEvent } from "yieldless/event";
+ *
+ * const target = new EventTarget();
+ * const wait = onceEvent<Event>(target, "ready");
+ * target.dispatchEvent(new Event("ready"));
+ * const event = await wait;
+ * ```
+ *
+ * @category adapters
+ * @since 0.2.0
  */
 export async function onceEvent<T = unknown>(
   source: EventSourceLike,
@@ -187,6 +245,13 @@ export async function onceEvent<T = unknown>(
 
 /**
  * Tuple wrapper for {@link onceEvent}.
+ *
+ * ## AI Usage
+ * Prefer this in Yieldless flows so aborts, emitter errors, and listener
+ * failures stay in `[error, null]` form.
+ *
+ * @category adapters
+ * @since 0.2.0
  */
 export async function onceEventSafe<T = unknown, E = Error>(
   source: EventSourceLike,

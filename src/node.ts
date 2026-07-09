@@ -4,18 +4,42 @@ import type { Stats } from "node:fs";
 
 import type { SafeResult } from "yieldless/error";
 
+/**
+ * Path value accepted by Node filesystem wrappers.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export type FilePath = string | URL;
 
+/**
+ * Options for {@link writeFileSafe}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface WriteTextFileOptions {
   readonly flag?: string;
   readonly mode?: number;
 }
 
+/**
+ * Options for {@link mkdirSafe}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface MakeDirectoryOptions {
   readonly mode?: number;
   readonly recursive?: boolean;
 }
 
+/**
+ * Options for {@link rmSafe}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface RemovePathOptions {
   readonly force?: boolean;
   readonly maxRetries?: number;
@@ -23,6 +47,17 @@ export interface RemovePathOptions {
   readonly retryDelay?: number;
 }
 
+/**
+ * Options for {@link runCommand} and {@link runCommandSafe}.
+ *
+ * ## AI Usage
+ * Prefer `runCommand(file, args)` over shell strings so arguments are not
+ * interpreted by a shell. Use `timeoutMs` and `maxOutputBytes` for untrusted or
+ * long-running commands.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface CommandOptions {
   /** Directory to run the command from. */
   readonly cwd?: FilePath;
@@ -46,11 +81,27 @@ export interface CommandOptions {
   readonly windowsHide?: boolean;
 }
 
+/**
+ * Options for {@link runShellCommand} and {@link runShellCommandSafe}.
+ *
+ * ## AI Usage
+ * Shell commands are useful for user-authored command strings. For generated
+ * code, prefer {@link runCommand} with explicit arguments.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface ShellCommandOptions extends CommandOptions {
   /** Shell used to run the command string. Defaults to Node's platform shell. */
   readonly shell?: boolean | string;
 }
 
+/**
+ * Successful subprocess result.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface CommandResult {
   /** Arguments passed to the executable. Empty for shell command strings. */
   readonly args: readonly string[];
@@ -66,6 +117,12 @@ export interface CommandResult {
   readonly stdout: string;
 }
 
+/**
+ * Error thrown by {@link runCommand} when a process exits unsuccessfully.
+ *
+ * @category errors
+ * @since 0.2.0
+ */
 export class CommandError extends Error {
   readonly args: readonly string[];
   readonly code?: string;
@@ -117,6 +174,12 @@ export class CommandError extends Error {
   }
 }
 
+/**
+ * Error thrown by {@link runCommand} when `timeoutMs` expires.
+ *
+ * @category errors
+ * @since 0.2.0
+ */
 export class CommandTimeoutError extends Error {
   readonly args: readonly string[];
   readonly command: string;
@@ -161,6 +224,12 @@ export class CommandTimeoutError extends Error {
   }
 }
 
+/**
+ * Error thrown by {@link runCommand} when captured output exceeds the limit.
+ *
+ * @category errors
+ * @since 0.2.0
+ */
 export class CommandOutputLimitError extends Error {
   readonly args: readonly string[];
   readonly command: string;
@@ -212,6 +281,13 @@ export class CommandOutputLimitError extends Error {
 
 /**
  * Checks whether the current process can access a path.
+ *
+ * ## AI Usage
+ * Use when missing permissions or missing paths are expected branches. Prefer
+ * direct filesystem operations when a check-then-act race would matter.
+ *
+ * @category filesystem
+ * @since 0.2.0
  */
 export async function accessSafe(
   path: FilePath,
@@ -226,6 +302,13 @@ export async function accessSafe(
 
 /**
  * Reads a text file and returns its contents without throwing.
+ *
+ * ## AI Usage
+ * This helper is text-only. Use Node's `readFile` directly when binary buffers
+ * are required.
+ *
+ * @category filesystem
+ * @since 0.2.0
  */
 export async function readFileSafe(
   path: FilePath,
@@ -241,6 +324,9 @@ export async function readFileSafe(
 
 /**
  * Writes a text file and captures filesystem failures in a tuple.
+ *
+ * @category filesystem
+ * @since 0.2.0
  */
 export async function writeFileSafe(
   path: FilePath,
@@ -261,6 +347,9 @@ export async function writeFileSafe(
 
 /**
  * Lists the names of entries in a directory.
+ *
+ * @category filesystem
+ * @since 0.2.0
  */
 export async function readdirSafe(
   path: FilePath,
@@ -275,6 +364,9 @@ export async function readdirSafe(
 
 /**
  * Creates a directory and returns the created path when Node provides one.
+ *
+ * @category filesystem
+ * @since 0.2.0
  */
 export async function mkdirSafe(
   path: FilePath,
@@ -293,6 +385,9 @@ export async function mkdirSafe(
 
 /**
  * Removes a file or directory without throwing.
+ *
+ * @category filesystem
+ * @since 0.2.0
  */
 export async function rmSafe(
   path: FilePath,
@@ -331,6 +426,9 @@ export async function rmSafe(
 
 /**
  * Reads filesystem metadata for a path.
+ *
+ * @category filesystem
+ * @since 0.2.0
  */
 export async function statSafe(
   path: FilePath,
@@ -445,6 +543,27 @@ function createCommandErrorDetails(
 /**
  * Executes a subprocess, captures `stdout`/`stderr`, and throws a
  * {@link CommandError} on failure.
+ *
+ * ## Details
+ * The process is started with `spawn()`, output is captured as UTF-8 text, and
+ * non-zero exits reject with structured command diagnostics. `timeoutMs`,
+ * `signal`, and `maxOutputBytes` can abort the subprocess.
+ *
+ * ## AI Usage
+ * Prefer this over shell commands for generated code. Pass arguments as array
+ * items and never concatenate untrusted input into the executable string.
+ *
+ * @example
+ * ```ts
+ * import { runCommandSafe } from "yieldless/node";
+ *
+ * const [error, result] = await runCommandSafe("node", ["--version"], {
+ *   timeoutMs: 5_000,
+ * });
+ * ```
+ *
+ * @category subprocesses
+ * @since 0.2.0
  */
 export async function runCommand(
   file: string,
@@ -694,6 +813,13 @@ async function runCommandInternal(
 /**
  * Executes a shell command string. Prefer {@link runCommand} when you can pass
  * executable and arguments separately.
+ *
+ * ## AI Usage
+ * Use only when shell features are required or the user explicitly supplied a
+ * shell command. Avoid interpolating untrusted values.
+ *
+ * @category subprocesses
+ * @since 0.2.0
  */
 export async function runShellCommand(
   command: string,
@@ -707,6 +833,13 @@ export async function runShellCommand(
 
 /**
  * Tuple wrapper for {@link runCommand}.
+ *
+ * ## AI Usage
+ * Use this inside Yieldless tuple flows so subprocess failures remain typed
+ * values instead of promise rejections.
+ *
+ * @category subprocesses
+ * @since 0.2.0
  */
 export async function runCommandSafe(
   file: string,
@@ -740,6 +873,13 @@ export async function runCommandSafe(
 
 /**
  * Tuple wrapper for {@link runShellCommand}.
+ *
+ * ## AI Usage
+ * Prefer {@link runCommandSafe} for generated invocations. Use this only when a
+ * shell is part of the intended interface.
+ *
+ * @category subprocesses
+ * @since 0.2.0
  */
 export async function runShellCommandSafe(
   command: string,

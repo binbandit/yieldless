@@ -1,15 +1,37 @@
 import type { SafeResult } from "yieldless/error";
 
+/**
+ * Tuple-returning operation called by {@link safeRetry}.
+ *
+ * ## Contract
+ * Attempts are 1-based. The signal is aborted when the caller cancels the retry
+ * loop or when the loop is otherwise stopped.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export type RetryOperation<T, E = Error> = (
   attempt: number,
   signal: AbortSignal,
 ) => PromiseLike<SafeResult<T, E>> | SafeResult<T, E>;
 
+/**
+ * Jitter strategy for retry delays.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export type RetryJitter =
   | "full"
   | "none"
   | ((delayMs: number, attempt: number) => number);
 
+/**
+ * State passed to {@link RetryOptions.onRetry}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface RetryState<E> {
   readonly attempt: number;
   readonly delayMs: number;
@@ -17,14 +39,33 @@ export interface RetryState<E> {
   readonly signal: AbortSignal;
 }
 
+/**
+ * Options for {@link safeRetry}.
+ *
+ * ## AI Usage
+ * Use `shouldRetry` to avoid retrying validation errors, authentication
+ * failures, or other deterministic failures. Keep `onRetry` observability-only;
+ * throwing from it stops the loop.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface RetryOptions<E = Error> {
+  /** Parent signal that aborts the retry loop and current attempt. */
   readonly signal?: AbortSignal;
+  /** Maximum attempts including the first call. Defaults to 3. */
   readonly maxAttempts?: number;
+  /** Initial backoff delay in milliseconds. Defaults to 100. */
   readonly baseDelayMs?: number;
+  /** Upper bound for computed backoff delay. Defaults to 30 seconds. */
   readonly maxDelayMs?: number;
+  /** Exponential multiplier. Defaults to 2. */
   readonly factor?: number;
+  /** Jitter strategy. Defaults to full jitter. */
   readonly jitter?: RetryJitter;
+  /** Predicate that decides whether an error should be retried. */
   readonly shouldRetry?: (error: E, attempt: number) => boolean;
+  /** Hook called before sleeping between attempts. */
   readonly onRetry?: (
     state: RetryState<E>,
   ) => void | PromiseLike<void>;
@@ -132,6 +173,30 @@ function validateRetryOptions<E>(options: RetryOptions<E>): void {
 /**
  * Retries a tuple-returning operation with exponential backoff and abort-aware
  * delays.
+ *
+ * ## Details
+ * The operation is called at most `maxAttempts` times. Thrown errors are
+ * captured as tuple failures. Delay waits respect the derived abort signal, so
+ * canceled parents do not leave timers running.
+ *
+ * ## AI Usage
+ * Use `safeRetry()` for transient failures around IO. Do not retry operations
+ * that are not idempotent unless the operation itself provides idempotency keys
+ * or transactional safety.
+ *
+ * @example
+ * ```ts
+ * import { safeRetry } from "yieldless/retry";
+ * import { ok } from "yieldless/error";
+ *
+ * const [error, value] = await safeRetry(
+ *   async (_attempt, _signal) => ok("ready"),
+ *   { maxAttempts: 3, baseDelayMs: 50 },
+ * );
+ * ```
+ *
+ * @category combinators
+ * @since 0.2.0
  */
 export async function safeRetry<T, E = Error>(
   operation: RetryOperation<T, E>,

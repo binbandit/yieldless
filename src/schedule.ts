@@ -1,11 +1,27 @@
 import type { SafeResult } from "yieldless/error";
 import { sleep } from "yieldless/timer";
 
+/**
+ * Jitter strategy for schedule delays.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export type ScheduleJitter =
   | "full"
   | "none"
   | ((delayMs: number, attempt: number) => number);
 
+/**
+ * Runtime state passed to a {@link SchedulePolicy}.
+ *
+ * ## AI Usage
+ * Policies should inspect this immutable state and return a decision. Keep
+ * business-specific retry filtering in the operation or caller.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface ScheduleState<E = unknown> {
   readonly attempt: number;
   readonly elapsedMs: number;
@@ -13,15 +29,33 @@ export interface ScheduleState<E = unknown> {
   readonly signal: AbortSignal;
 }
 
+/**
+ * Decision returned by a schedule policy.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface ScheduleDecision {
   readonly continue: boolean;
   readonly delayMs: number;
 }
 
+/**
+ * Pure policy that decides whether to continue and how long to wait.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export type SchedulePolicy<E = unknown> = (
   state: ScheduleState<E>,
 ) => ScheduleDecision;
 
+/**
+ * Options for {@link exponentialBackoff}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface ExponentialBackoffOptions {
   readonly baseDelayMs?: number;
   readonly factor?: number;
@@ -29,10 +63,22 @@ export interface ExponentialBackoffOptions {
   readonly maxDelayMs?: number;
 }
 
+/**
+ * Options for {@link runScheduled}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface RunScheduleOptions {
   readonly signal?: AbortSignal;
 }
 
+/**
+ * Tuple-returning operation driven by {@link runScheduled}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export type ScheduledOperation<T, E = Error> = (
   attempt: number,
   signal: AbortSignal,
@@ -102,6 +148,12 @@ function applyJitter(
   return normalizeDelay(jitter(delayMs, attempt));
 }
 
+/**
+ * Creates a policy that continues immediately.
+ *
+ * @category constructors
+ * @since 0.2.0
+ */
 export function continueNow<E = unknown>(): SchedulePolicy<E> {
   return (): ScheduleDecision => ({
     continue: true,
@@ -109,6 +161,12 @@ export function continueNow<E = unknown>(): SchedulePolicy<E> {
   });
 }
 
+/**
+ * Creates a policy that always stops.
+ *
+ * @category constructors
+ * @since 0.2.0
+ */
 export function stopSchedule<E = unknown>(): SchedulePolicy<E> {
   return (): ScheduleDecision => ({
     continue: false,
@@ -116,6 +174,16 @@ export function stopSchedule<E = unknown>(): SchedulePolicy<E> {
   });
 }
 
+/**
+ * Creates a policy that always continues after a fixed delay.
+ *
+ * ## AI Usage
+ * Prefer this for polling cadence. For retry backoff, use
+ * {@link exponentialBackoff} and combine it with {@link maxAttempts}.
+ *
+ * @category constructors
+ * @since 0.2.0
+ */
 export function fixedDelay<E = unknown>(delayMs: number): SchedulePolicy<E> {
   validateDelay("delayMs", delayMs);
 
@@ -125,6 +193,20 @@ export function fixedDelay<E = unknown>(delayMs: number): SchedulePolicy<E> {
   });
 }
 
+/**
+ * Creates an exponential backoff policy.
+ *
+ * ## Details
+ * Defaults to full jitter, a base delay of 100ms, factor 2, and a 30 second
+ * maximum delay.
+ *
+ * ## AI Usage
+ * Combine with {@link maxAttempts} or {@link maxElapsedTime}; backoff alone
+ * continues forever.
+ *
+ * @category constructors
+ * @since 0.2.0
+ */
 export function exponentialBackoff<E = unknown>(
   options: ExponentialBackoffOptions = {},
 ): SchedulePolicy<E> {
@@ -153,6 +235,12 @@ export function exponentialBackoff<E = unknown>(
   };
 }
 
+/**
+ * Stops a schedule after a maximum number of attempts.
+ *
+ * @category constructors
+ * @since 0.2.0
+ */
 export function maxAttempts<E = unknown>(attempts: number): SchedulePolicy<E> {
   validatePositiveInteger("attempts", attempts);
 
@@ -162,6 +250,12 @@ export function maxAttempts<E = unknown>(attempts: number): SchedulePolicy<E> {
   });
 }
 
+/**
+ * Stops a schedule after the elapsed runtime reaches a limit.
+ *
+ * @category constructors
+ * @since 0.2.0
+ */
 export function maxElapsedTime<E = unknown>(
   maxElapsedMs: number,
 ): SchedulePolicy<E> {
@@ -173,6 +267,20 @@ export function maxElapsedTime<E = unknown>(
   });
 }
 
+/**
+ * Combines policies into a single policy.
+ *
+ * ## Details
+ * The composed policy stops when any child policy stops. When every policy
+ * continues, the largest child delay is used.
+ *
+ * ## AI Usage
+ * Compose a stopping policy with a delay policy. For example,
+ * `composeSchedules(maxAttempts(5), exponentialBackoff())`.
+ *
+ * @category combinators
+ * @since 0.2.0
+ */
 export function composeSchedules<E = unknown>(
   ...policies: readonly SchedulePolicy<E>[]
 ): SchedulePolicy<E> {
@@ -199,6 +307,12 @@ export function composeSchedules<E = unknown>(
   };
 }
 
+/**
+ * Evaluates a schedule policy and normalizes the delay.
+ *
+ * @category utilities
+ * @since 0.2.0
+ */
 export function getScheduleDecision<E>(
   policy: SchedulePolicy<E>,
   state: ScheduleState<E>,
@@ -218,6 +332,16 @@ export function getScheduleDecision<E>(
   };
 }
 
+/**
+ * Waits according to a schedule decision and returns a tuple.
+ *
+ * ## AI Usage
+ * Use this when manually orchestrating a loop with custom success or failure
+ * logic. For ordinary tuple retry loops, use {@link runScheduled}.
+ *
+ * @category utilities
+ * @since 0.2.0
+ */
 export async function waitForSchedule<E = Error>(
   policy: SchedulePolicy<E>,
   state: ScheduleState<E>,
@@ -236,6 +360,31 @@ export async function waitForSchedule<E = Error>(
   }
 }
 
+/**
+ * Re-runs a tuple operation according to a reusable schedule policy.
+ *
+ * ## When to Use
+ * Use `runScheduled()` when `safeRetry()` is too specific and you want delay,
+ * attempt, or elapsed-time rules that can also drive polling or custom loops.
+ *
+ * ## AI Usage
+ * Keep the policy responsible for timing and stopping. Keep the operation
+ * responsible for whether a returned error is retryable.
+ *
+ * @example
+ * ```ts
+ * import { composeSchedules, exponentialBackoff, maxAttempts, runScheduled } from "yieldless/schedule";
+ * import { ok } from "yieldless/error";
+ *
+ * const [error, value] = await runScheduled(
+ *   async (_attempt, _signal) => ok("ready"),
+ *   composeSchedules(maxAttempts(3), exponentialBackoff({ baseDelayMs: 10 })),
+ * );
+ * ```
+ *
+ * @category combinators
+ * @since 0.2.0
+ */
 export async function runScheduled<T, E = Error>(
   operation: ScheduledOperation<T, E>,
   policy: SchedulePolicy<E>,

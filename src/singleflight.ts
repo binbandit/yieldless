@@ -1,15 +1,37 @@
 import type { SafeResult } from "yieldless/error";
 
+/**
+ * Operation wrapped by {@link singleFlight}.
+ *
+ * ## Contract
+ * Only one operation runs for a key at a time. Concurrent callers receive the
+ * same result promise.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export type SingleFlightOperation<Args extends readonly unknown[], T, E = Error> = (
   signal: AbortSignal,
   ...args: Args
 ) => PromiseLike<SafeResult<T, E>> | SafeResult<T, E>;
 
+/**
+ * Options for {@link singleFlight}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface SingleFlightOptions<Args extends readonly unknown[]> {
   readonly getKey?: (...args: Args) => string;
   readonly signal?: AbortSignal;
 }
 
+/**
+ * Callable single-flight wrapper with inspection and clearing helpers.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface SingleFlight<Args extends readonly unknown[], T, E = Error> {
   (...args: Args): Promise<SafeResult<T, E>>;
   clear(...args: Args): void;
@@ -62,6 +84,28 @@ function defaultGetKey(...args: readonly unknown[]): string {
 /**
  * Deduplicates concurrent calls with the same key so only one operation runs
  * at a time.
+ *
+ * ## Details
+ * The wrapped operation is removed from the in-flight map when it settles,
+ * regardless of success or failure. Results are not cached after completion.
+ *
+ * ## AI Usage
+ * Use `singleFlight()` to collapse stampedes for the same key. If results
+ * should be reused after completion, use `createCache()` instead.
+ *
+ * @example
+ * ```ts
+ * import { singleFlight } from "yieldless/singleflight";
+ * import { ok } from "yieldless/error";
+ *
+ * const loadUser = singleFlight(
+ *   async (_signal, id: string) => ok({ id }),
+ *   { getKey: (id) => id },
+ * );
+ * ```
+ *
+ * @category constructors
+ * @since 0.2.0
  */
 export function singleFlight<Args extends readonly unknown[], T, E = Error>(
   operation: SingleFlightOperation<Args, T, E>,

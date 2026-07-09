@@ -1,15 +1,37 @@
 import type { SafeResult } from "yieldless/error";
 import { createTimeoutSignal } from "yieldless/signal";
 
+/**
+ * Options for {@link sleep} and {@link sleepSafe}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface SleepOptions {
   readonly signal?: AbortSignal;
 }
 
+/**
+ * Tuple-returning operation called by {@link poll}.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export type PollOperation<T, E = Error> = (
   attempt: number,
   signal: AbortSignal,
 ) => PromiseLike<SafeResult<T, E>> | SafeResult<T, E>;
 
+/**
+ * Options for {@link poll}.
+ *
+ * ## AI Usage
+ * Use `shouldContinue` to stop polling for deterministic failures. Use
+ * `timeoutMs` for a total deadline, not per-attempt timeout.
+ *
+ * @category models
+ * @since 0.2.0
+ */
 export interface PollOptions<E = Error> {
   readonly intervalMs: number;
   readonly maxAttempts?: number;
@@ -73,6 +95,20 @@ function validatePollOptions<E>(options: PollOptions<E>): void {
 
 /**
  * Waits for a duration and rejects with the abort reason if the signal aborts.
+ *
+ * ## AI Usage
+ * Use this instead of raw `setTimeout` inside async functions so parent
+ * cancellation can stop the wait and clear the timer.
+ *
+ * @example
+ * ```ts
+ * import { sleep } from "yieldless/timer";
+ *
+ * await sleep(100);
+ * ```
+ *
+ * @category utilities
+ * @since 0.2.0
  */
 export async function sleep(
   delayMs: number,
@@ -108,6 +144,13 @@ export async function sleep(
 
 /**
  * Tuple wrapper for {@link sleep}.
+ *
+ * ## AI Usage
+ * Use in tuple-returning workflows where an aborted delay should return
+ * `[error, null]` instead of rejecting.
+ *
+ * @category utilities
+ * @since 0.2.0
  */
 export async function sleepSafe<E = Error>(
   delayMs: number,
@@ -124,6 +167,29 @@ export async function sleepSafe<E = Error>(
 /**
  * Repeats a tuple-returning operation at a fixed interval until it succeeds,
  * stops retrying, times out, or is aborted.
+ *
+ * ## Details
+ * The same derived signal is used for attempts and interval waits. A timeout is
+ * treated as an error tuple with the timeout abort reason.
+ *
+ * ## AI Usage
+ * Use `poll()` when success is indicated by the operation returning
+ * `[null, value]`. If the operation needs exponential or custom delays, use
+ * `runScheduled()` from `yieldless/schedule` instead.
+ *
+ * @example
+ * ```ts
+ * import { poll } from "yieldless/timer";
+ * import { err, ok } from "yieldless/error";
+ *
+ * const [error, value] = await poll(
+ *   (attempt, _signal) => attempt >= 2 ? ok("ready") : err(new Error("wait")),
+ *   { intervalMs: 10, maxAttempts: 3 },
+ * );
+ * ```
+ *
+ * @category combinators
+ * @since 0.2.0
  */
 export async function poll<T, E = Error>(
   operation: PollOperation<T, E>,
