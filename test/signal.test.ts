@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createTimeoutSignal, TimeoutError, withTimeout } from "yieldless/signal";
+import {
+  anySignal,
+  createTimeoutSignal,
+  isAbortError,
+  TimeoutError,
+  withTimeout,
+  withTimeoutSafe,
+} from "yieldless/signal";
 
 describe("yieldless/signal", () => {
   it("aborts an operation when the timeout expires", async () => {
@@ -75,6 +82,70 @@ describe("yieldless/signal", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("withTimeoutSafe returns a TimeoutError tuple instead of rejecting", async () => {
+    const [error, value] = await withTimeoutSafe(
+      async (signal) =>
+        await new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          });
+        }),
+      { timeoutMs: 10 },
+    );
+
+    expect(value).toBeNull();
+    expect(error).toBeInstanceOf(TimeoutError);
+  });
+
+  it("anySignal aborts when any parent aborts and skips undefined entries", () => {
+    const first = new AbortController();
+    const second = new AbortController();
+    const linked = anySignal([first.signal, undefined, second.signal]);
+    const reason = new Error("first source canceled");
+
+    expect(linked.signal.aborted).toBe(false);
+    first.abort(reason);
+
+    expect(linked.signal.aborted).toBe(true);
+    expect(linked.signal.reason).toBe(reason);
+
+    linked[Symbol.dispose]();
+  });
+
+  it("anySignal inherits an already-aborted parent immediately", () => {
+    const controller = new AbortController();
+    const reason = new Error("already gone");
+    controller.abort(reason);
+
+    const linked = anySignal([controller.signal]);
+
+    expect(linked.signal.aborted).toBe(true);
+    expect(linked.signal.reason).toBe(reason);
+
+    linked[Symbol.dispose]();
+  });
+
+  it("anySignal stops listening to parents after dispose", () => {
+    const controller = new AbortController();
+    const linked = anySignal([controller.signal]);
+
+    linked[Symbol.dispose]();
+    controller.abort(new Error("too late"));
+
+    expect(linked.signal.aborted).toBe(false);
+  });
+
+  it("isAbortError recognizes cancellation reasons", () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    expect(isAbortError(controller.signal.reason)).toBe(true);
+    expect(isAbortError(new DOMException("stop", "AbortError"))).toBe(true);
+    expect(isAbortError(new Error("ordinary failure"))).toBe(false);
+    expect(isAbortError("AbortError")).toBe(false);
+    expect(isAbortError(null)).toBe(false);
   });
 
   it("rejects invalid timeout values", () => {

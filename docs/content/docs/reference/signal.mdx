@@ -9,6 +9,9 @@ description: Deadline helpers for AbortSignal-aware work.
 
 - `createTimeoutSignal(timeoutMs, options?): TimeoutSignal`
 - `withTimeout(operation, options): Promise<T>`
+- `withTimeoutSafe(operation, options): Promise<SafeResult<T, E | TimeoutError>>`
+- `anySignal(signals): LinkedSignal` — derive one signal from several parents; `undefined` entries are skipped
+- `isAbortError(value): boolean` — recognizes cancellation reasons (`name === "AbortError"`)
 - `class TimeoutError extends Error`
 
 ### Options
@@ -57,12 +60,29 @@ try {
 }
 ```
 
+## Combining cancellation sources
+
+Use `anySignal()` when an operation must respect several cancellation sources at once, and `isAbortError()` to keep cancellation out of error logs.
+
+```ts
+import { anySignal, isAbortError } from "yieldless/signal";
+
+using linked = anySignal([request.signal, shutdown.signal]);
+
+const [error, data] = await loadData(linked.signal);
+
+if (error !== null && !isAbortError(error)) {
+  logger.error("load failed", error);
+}
+```
+
 ## Operational rules
 
 - The parent signal wins if it aborts first.
 - Timeout failures use `TimeoutError` by default.
-- Disposing the derived signal clears its timer and parent listener.
-- `timeoutMs` must be zero or greater.
+- `withTimeoutSafe()` returns the same failures as `withTimeout()` in tuple form.
+- Disposing the derived signal clears its timer and parent listeners; `anySignal` results should be disposed the same way (or declared with `using`).
+- `timeoutMs` must be a finite number, zero or greater.
 
 ## Good fits
 
