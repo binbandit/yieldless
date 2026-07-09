@@ -240,6 +240,23 @@ describe("yieldless/ipc", () => {
     });
   });
 
+  it("keeps `this` bound for custom client implementations", async () => {
+    class RecordingClient {
+      readonly calls: string[] = [];
+
+      async invoke(channel: string, ..._args: unknown[]) {
+        this.calls.push(channel);
+        return [null, "pong"] as const;
+      }
+    }
+
+    const client = new RecordingClient();
+    const bridge = createIpcBridge(client, ["ping"] as const);
+
+    await expect(bridge.ping()).resolves.toEqual([null, "pong"]);
+    expect(client.calls).toEqual(["ping"]);
+  });
+
   it("supports abortable IPC requests without changing the success shape", async () => {
     const pair = createIpcPair();
     const server = createAbortableIpcMain(pair.ipcMain);
