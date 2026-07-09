@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { inject } from "yieldless/di";
+import { inject, once } from "yieldless/di";
 import {
   err,
   match,
@@ -90,6 +90,56 @@ describe("yieldless/di", () => {
     );
 
     expect(handler("ok")).toBe("yieldless:ok");
+  });
+
+  it("once runs the factory a single time and shares the value", () => {
+    let calls = 0;
+    const getValue = once(() => {
+      calls += 1;
+      return { calls };
+    });
+
+    expect(getValue.called).toBe(false);
+    expect(getValue()).toBe(getValue());
+    expect(calls).toBe(1);
+    expect(getValue.called).toBe(true);
+
+    getValue.reset();
+    expect(getValue.called).toBe(false);
+    getValue();
+    expect(calls).toBe(2);
+  });
+
+  it("once shares an in-flight promise between concurrent callers", async () => {
+    let calls = 0;
+    const getValue = once(async () => {
+      calls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return "ready";
+    });
+
+    const [first, second] = await Promise.all([getValue(), getValue()]);
+
+    expect(first).toBe("ready");
+    expect(second).toBe("ready");
+    expect(calls).toBe(1);
+  });
+
+  it("once retries after a rejected initialization", async () => {
+    let calls = 0;
+    const getValue = once(async () => {
+      calls += 1;
+
+      if (calls === 1) {
+        throw new Error("first attempt failed");
+      }
+
+      return "recovered";
+    });
+
+    await expect(getValue()).rejects.toThrow("first attempt failed");
+    await expect(getValue()).resolves.toBe("recovered");
+    expect(calls).toBe(2);
   });
 });
 
